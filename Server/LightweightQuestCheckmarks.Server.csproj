@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <GameRoot Condition="'$(GameRoot)' == ''">C:\SPT41</GameRoot>
+    <ServerPath>$(GameRoot)\SPT_Runtime</ServerPath>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\CatalogueData.cs" Link="CatalogueData.cs" />
+    <Reference Include="$(ServerPath)\SPTarkov.Server.Core.dll;$(ServerPath)\SPTarkov.Common.dll;$(ServerPath)\SPTarkov.DI.dll;$(ServerPath)\SemanticVersioning.dll" Private="false" />
+  </ItemGroup>
+</Project>

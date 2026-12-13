@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <GameRoot Condition="'$(GameRoot)' == ''">C:\SPT41</GameRoot>
+    <GameManaged>$(GameRoot)\EscapeFromTarkov_Data\Managed</GameManaged>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Server\**\*.cs" />
+    <Reference Include="$(GameRoot)\BepInEx\core\BepInEx.dll;$(GameRoot)\BepInEx\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(GameRoot)\BepInEx\plugins\spt\spt-common.dll;$(GameManaged)\Newtonsoft.Json.dll" Private="false" />
+    <Reference Include="$(GameManaged)\Assembly-CSharp.dll;$(GameManaged)\Assembly-CSharp-firstpass.dll;$(GameManaged)\Comfort.dll;$(GameManaged)\Comfort.Unity.dll;$(GameManaged)\CommonExtensions.dll;$(GameManaged)\ItemComponent.Types.dll;$(GameManaged)\ItemTemplate.Types.dll;$(GameManaged)\Sirenix.Serialization.dll" Private="false" />
+    <Reference Include="$(GameManaged)\UnityEngine.dll;$(GameManaged)\UnityEngine.CoreModule.dll;$(GameManaged)\UnityEngine.IMGUIModule.dll;$(GameManaged)\UnityEngine.UI.dll;$(GameManaged)\UnityEngine.UIModule.dll;$(GameManaged)\Unity.TextMeshPro.dll" Private="false" />
+  </ItemGroup>
+</Project>
