@@ -12,7 +12,7 @@ namespace LightweightQuestCheckmarks;
 
 public record ModMetadata : IModMetadata
 {
-    public string ModGuid { get; init; } = "com.lightweightquestcheckmarks.server";
+    public string ModGuid { get; init; } = "com.xpire.lightweightquestcheckmarks";
     public string Name { get; init; } = "Lightweight Quest Checkmarks";
     public string Author { get; init; } = "Sebastian";
     public List<string>? Contributors { get; init; }

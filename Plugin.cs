@@ -23,7 +23,7 @@ namespace LightweightQuestCheckmarks;
 [BepInDependency("com.SPT.core")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
-    private const string Id = "com.lightweightquestcheckmarks";
+    private const string Id = "com.xpire.lightweightquestcheckmarks";
     private const string AqcId = "com.zgfuedkx.allquestscheckmarks";
     private const string TooltipPlaceholder = "Quest requirements";
     private static Plugin _plugin;
