@@ -1,7 +1,6 @@
 using System;
 using System.ComponentModel;
 using System.Reflection;
-using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
@@ -16,31 +15,28 @@ public sealed partial class Plugin
     private const string ColoredModSourceName = "<color=#71DFC0>" + ModSourceName + "</color>";
     private ConfigEntry<bool> _showQuestSources;
     private Func<string, string> _questSource;
+    private Func<string, string> _barterSource;
 
     private void BindQuestSources()
     {
         var status = "Mod Source is not installed";
-        if (Chainloader.PluginInfos.TryGetValue(ModSourceId, out var mod) && mod.Instance != null)
+        if (IL2CPPChainloader.Instance.Plugins.TryGetValue(ModSourceId, out var mod) && mod.Instance != null)
         {
             status = "Unsupported Mod Source version";
-            try
-            {
-                _questSource = BindQuestSourceLookup(mod.Instance.GetType().Assembly);
-            }
-            catch (Exception error)
-            {
-                Logger.LogWarning($"Could not bind Mod Source quest lookup. {error.GetBaseException().Message}");
-            }
+            var assembly = mod.Instance.GetType().Assembly;
+            _questSource = TryBindSourceLookup(assembly, "LookupQuest");
+            _barterSource = TryBindSourceLookup(assembly, "LookupAssort");
         }
 
         var requirement = "Requires " + (TryColorQuestSourceHelp() ? ColoredModSourceName : ModSourceName) + ".";
-        var description = _questSource != null
-            ? "Show the source mod next to the first quest objective. " + requirement
+        var available = _questSource != null || _barterSource != null;
+        var description = available
+            ? "Show the source mod on quest and barter rows when attribution is available. " + requirement
             : status + ". " + requirement;
-        var label = new DisplayNameAttribute("Show quest sources (" + ModSourceName + " support)");
+        var label = new DisplayNameAttribute("Show mod sources (" + ModSourceName + " support)");
 
         var drawer = new ConfigurationManagerAttributes();
-        if (_questSource == null)
+        if (!available)
         {
             drawer.CustomDrawer = _ =>
             {
@@ -63,7 +59,7 @@ public sealed partial class Plugin
 
     private bool TryColorQuestSourceHelp()
     {
-        if (!Chainloader.PluginInfos.TryGetValue(ConfigurationManagerId, out var manager) || manager.Instance == null)
+        if (!IL2CPPChainloader.Instance.Plugins.TryGetValue(ConfigurationManagerId, out var manager) || manager.Instance == null)
         {
             return false;
         }
@@ -83,7 +79,7 @@ public sealed partial class Plugin
         }
         catch (Exception error)
         {
-            Logger.LogDebug($"Using plain text for Mod Source help. {error.GetBaseException().Message}");
+            Log.LogDebug($"Using plain text for Mod Source help. {error.GetBaseException().Message}");
             return false;
         }
     }
@@ -116,10 +112,24 @@ public sealed partial class Plugin
         }
     }
 
-    private static Func<string, string> BindQuestSourceLookup(Assembly assembly)
+    private Func<string, string> TryBindSourceLookup(Assembly assembly, string method)
+    {
+        try
+        {
+            return BindSourceLookup(assembly, method, error =>
+                Log.LogWarning($"Mod Source {method} disabled for this session. {error.GetBaseException().Message}"));
+        }
+        catch (Exception error)
+        {
+            Log.LogWarning($"Could not bind Mod Source {method}. {error.GetBaseException().Message}");
+            return null;
+        }
+    }
+
+    private static Func<string, string> BindSourceLookup(Assembly assembly, string method, Action<Exception> onFailure)
     {
         var database = assembly.GetType("ModSource.ModSourceClientDatabase");
-        var lookup = database?.GetMethod("LookupQuest", BindingFlags.Public | BindingFlags.Static,
+        var lookup = database?.GetMethod(method, BindingFlags.Public | BindingFlags.Static,
             null, new[] { typeof(string) }, null);
         if (lookup == null || !lookup.ReturnType.IsClass)
         {
@@ -134,20 +144,37 @@ public sealed partial class Plugin
             return null;
         }
 
-        var factory = typeof(Plugin).GetMethod(nameof(CreateQuestSourceLookup), BindingFlags.NonPublic | BindingFlags.Static);
-        return (Func<string, string>)factory.MakeGenericMethod(entry).Invoke(null, new object[] { lookup, name, confidence });
+        var factory = typeof(Plugin).GetMethod(nameof(CreateSourceLookup), BindingFlags.NonPublic | BindingFlags.Static);
+        return (Func<string, string>)factory.MakeGenericMethod(entry)
+            .Invoke(null, new object[] { lookup, name, confidence, onFailure });
     }
 
-    private static Func<string, string> CreateQuestSourceLookup<T>(MethodInfo lookup, MethodInfo name, MethodInfo confidence)
+    private static Func<string, string> CreateSourceLookup<T>(MethodInfo lookup, MethodInfo name,
+        MethodInfo confidence, Action<Exception> onFailure)
         where T : class
     {
         var find = (Func<string, T>)lookup.CreateDelegate(typeof(Func<string, T>));
         var getName = (Func<T, string>)name.CreateDelegate(typeof(Func<T, string>));
         var getConfidence = (Func<T, string>)confidence.CreateDelegate(typeof(Func<T, string>));
+        var failed = false;
         return id =>
         {
-            var entry = find(id);
-            return entry != null && (getConfidence(entry) is "High" or "Medium") ? getName(entry) : null;
+            if (failed)
+            {
+                return null;
+            }
+
+            try
+            {
+                var entry = find(id);
+                return entry != null && (getConfidence(entry) is "High" or "Medium") ? getName(entry) : null;
+            }
+            catch (Exception error)
+            {
+                failed = true;
+                onFailure(error);
+                return null;
+            }
         };
     }
 }

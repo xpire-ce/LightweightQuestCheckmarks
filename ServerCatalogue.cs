@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
-using SPT.Common.Http;
+using System.Text.Json;
+using SPTushonka.Common.Http;
 
 namespace LightweightQuestCheckmarks;
 
@@ -18,7 +18,7 @@ public sealed partial class Plugin
         {
             var json = await RequestHandler.GetJsonAsync("/lightweight-quest-checkmarks/catalogue")
                 .ConfigureAwait(false);
-            var quests = JsonConvert.DeserializeObject<CatalogueQuest[]>(json);
+            var quests = JsonSerializer.Deserialize<CatalogueQuest[]>(json, JsonSerializerOptions.Web);
             if (quests == null)
             {
                 throw new JsonException("The catalogue response was empty.");
@@ -46,7 +46,7 @@ public sealed partial class Plugin
                 if (!_catalogueFailureLogged)
                 {
                     _catalogueFailureLogged = true;
-                    Logger.LogWarning($"Quest catalogue unavailable. Using client quest templates. {result.Error}");
+                    Log.LogWarning($"Quest catalogue unavailable. Using client quest templates. {result.Error}");
                 }
                 continue;
             }
@@ -56,7 +56,7 @@ public sealed partial class Plugin
             if (!_catalogueSuccessLogged)
             {
                 _catalogueSuccessLogged = true;
-                Logger.LogInfo($"Received {result.Quests.Length} quest definitions from the SPT server.");
+                Log.LogInfo($"Received {result.Quests.Length} quest definitions from the SPT server.");
             }
         }
     }

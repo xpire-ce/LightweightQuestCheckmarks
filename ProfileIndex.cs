@@ -12,8 +12,9 @@ internal sealed class ProfileIndex
 {
     private readonly Profile _profile;
     private readonly Dictionary<MongoID, List<Requirement>> _byTemplate = new();
+    private readonly Dictionary<string, string> _chapters = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<Requirement>> _byQuest = new();
-    private readonly Dictionary<string, QuestDataClass> _dirtyQuests = new();
+    private readonly Dictionary<string, QuestStatusData> _dirtyQuests = new();
     private readonly HashSet<MongoID> _changedTemplates = new();
     private readonly Dictionary<MongoID, Badge> _badges = new();
     private readonly HashSet<string> _nativeQuests = new(StringComparer.Ordinal);
@@ -31,6 +32,17 @@ internal sealed class ProfileIndex
         _profile = profile;
     }
 
+    public QuestController Controller { get; private set; }
+    public InventoryController InventoryController { get; private set; }
+
+    private ConditionsConnectorsManager<Quest> _conditions;
+    private Action<ProfileIndex> _queueUpdate;
+    private readonly HashSet<Quest> _trackedQuests = new();
+    private Il2CppSystem.Action _profileUpdated;
+    private Il2CppSystem.Action<Quest> _questChanged;
+    private Il2CppSystem.Action<Quest, bool> _statusChanged;
+    private ConditionsConnectorsManager<Quest>.ConditionValueChangeDelegate _valueChanged;
+
     public StashCounts Counts { get; } = new();
     public bool CatalogueRequested { get; set; }
     public bool Failed { get; private set; }
@@ -38,6 +50,7 @@ internal sealed class ProfileIndex
     public void StopUpdates()
     {
         Failed = true;
+        Disconnect();
         _book = null;
         _receivedCatalogue = null;
         _hideout = null;
@@ -62,11 +75,6 @@ internal sealed class ProfileIndex
         _hideoutDirty = true;
     }
 
-    public bool TracksHideoutRequirement(ItemRequirement requirement)
-    {
-        return _hideoutNeeds?.Tracks(requirement) == true;
-    }
-
     public HideoutRequirements CaptureHideout()
     {
         if (!_hideoutDirty)
@@ -89,11 +97,103 @@ internal sealed class ProfileIndex
         return Counts.Capture(_profile.Inventory.Stash, _profile.Inventory.Equipment);
     }
 
-    public void QuestChanged(Quest quest)
+    public void Connect(QuestController controller, InventoryController inventory, Action<ProfileIndex> queueUpdate)
     {
-        if (quest.questDataClass is { } data)
+        Controller = controller;
+        InventoryController = inventory;
+        _queueUpdate = queueUpdate;
+        _questChanged = (Action<Quest>)QuestChanged;
+        _statusChanged = (Action<Quest, bool>)((quest, _) => QuestChanged(quest));
+
+        if (inventory != null)
+        {
+            _profileUpdated = (Action)(() => _queueUpdate?.Invoke(this));
+            inventory.add_OnProfileUpdate(_profileUpdated);
+        }
+    }
+
+    public void WatchConditions()
+    {
+        if (Controller == null || Failed)
+        {
+            return;
+        }
+
+        var manager = Controller.ConditionsConnectorsManager;
+        if (manager == null || manager == _conditions)
+        {
+            return;
+        }
+
+        // Partial progress can change before the quest changes status.
+        _conditions?.remove_OnConditionValueChanged(_valueChanged);
+        _valueChanged = (Action<Quest, EQuestStatus, Condition, bool>)((quest, _, _, _) => QuestChanged(quest));
+        _conditions = manager;
+        manager.add_OnConditionValueChanged(_valueChanged);
+    }
+
+    public void Disconnect()
+    {
+        _queueUpdate = null;
+        _conditions?.remove_OnConditionValueChanged(_valueChanged);
+        InventoryController?.remove_OnProfileUpdate(_profileUpdated);
+        foreach (var quest in _trackedQuests)
+        {
+            quest.remove_OnConditionChanged(_questChanged);
+            quest.remove_OnStatusChanged(_statusChanged);
+        }
+
+        _trackedQuests.Clear();
+        Controller = null;
+        _conditions = null;
+        InventoryController = null;
+        _profileUpdated = null;
+        _valueChanged = null;
+        _questChanged = null;
+        _statusChanged = null;
+    }
+
+    public void TrackQuest(Quest quest)
+    {
+        if (_conditions == null)
+        {
+            WatchConditions();
+        }
+
+        QuestChanged(quest);
+        if (!_trackedQuests.Add(quest))
+        {
+            return;
+        }
+
+        quest.add_OnConditionChanged(_questChanged);
+        quest.add_OnStatusChanged(_statusChanged);
+
+        if (quest.Template == null)
+        {
+            return;
+        }
+
+        if (quest.TryCast<MainQuest>()?.Chapter?.Template is { } chapter)
+        {
+            _chapters[quest.Template.Id] = chapter.Id;
+        }
+        else if (quest.TryCast<QuestChapter>()?.SubQuests is { } children)
+        {
+            var chapterId = quest.Template.Id;
+            foreach (var id in children)
+            {
+                _chapters[id.ToString()] = chapterId;
+            }
+        }
+    }
+
+    private void QuestChanged(Quest quest)
+    {
+        if (quest?._statusData is { Id: not null } data)
         {
             _dirtyQuests[data.Id] = data;
+            _queueUpdate?.Invoke(this);
         }
     }
 
@@ -104,7 +204,7 @@ internal sealed class ProfileIndex
         if (_book != null)
         {
             var storage = ConditionalTemplatesStorage.Instance;
-            var known = new Dictionary<string, QuestDataClass>(StringComparer.Ordinal);
+            var known = new Dictionary<string, QuestStatusData>(StringComparer.Ordinal);
             if (_profile.QuestsData != null)
             {
                 foreach (var quest in _profile.QuestsData)
@@ -127,7 +227,7 @@ internal sealed class ProfileIndex
                 }
                 else if (_book.CanProgress(template) || _book.CanAcceptanceOrFinishing(template))
                 {
-                    UpdateQuest(new QuestDataClass { Id = template.Id, Status = EQuestStatus.Locked }, template);
+                    UpdateQuest(new QuestStatusData { Id = template.Id, Status = EQuestStatus.Locked }, template);
                 }
             }
 
@@ -149,6 +249,18 @@ internal sealed class ProfileIndex
             {
                 if (entry?.Id != null && CreateTemplate(entry) is { } template)
                 {
+                    if (!string.IsNullOrEmpty(entry.ChapterId))
+                    {
+                        _chapters[entry.Id] = entry.ChapterId;
+                        if (_byQuest.TryGetValue(entry.Id, out var existing))
+                        {
+                            foreach (var requirement in existing)
+                            {
+                                _changedTemplates.Add(requirement.Template);
+                            }
+                        }
+                    }
+
                     _serverQuests[entry.Id] = (template, entry.Name, entry.Prestige);
                 }
             }
@@ -192,6 +304,15 @@ internal sealed class ProfileIndex
                     EQuestStatus.AvailableForStart => BadgeCategory.Available,
                     _ => BadgeCategory.Future
                 };
+                if (IsMainTask(requirement.Quest))
+                {
+                    badge.MainFoundInRaid |= category;
+                    if (!requirement.FoundInRaid || !requirement.Active)
+                    {
+                        badge.MainOrdinary |= category;
+                    }
+                }
+
                 badge.ForFoundInRaid |= category;
                 if (!requirement.FoundInRaid || !requirement.Active)
                 {
@@ -230,6 +351,17 @@ internal sealed class ProfileIndex
         return item.MarkedAsSpawnedInSession ? badge.ForFoundInRaid : badge.ForOrdinaryItem;
     }
 
+    private bool IsMainTask(QuestTemplate template)
+    {
+        return _chapters.ContainsKey(template.Id) || template.IsMainQuest;
+    }
+
+    public BadgeCategory GetMainCategories(Item item)
+    {
+        _badges.TryGetValue(item.TemplateId, out var badge);
+        return item.MarkedAsSpawnedInSession ? badge.MainFoundInRaid : badge.MainOrdinary;
+    }
+
     public BadgeCategory GetBadgeCategories(Item item, RaidHome home)
     {
         var categories = GetQuestCategories(item);
@@ -244,7 +376,10 @@ internal sealed class ProfileIndex
 
     public string Describe(Item item, int futureQuestLimit, bool showFutureOverflow, bool showAvailable, string separator,
         RaidHome home, Func<string, string> questSource = null, QuestTooltipLayout layout = null,
-        (string AfterHeading, string BetweenQuests) questSpacing = default)
+        (string AfterHeading, string BetweenQuests) questSpacing = default,
+        (string Active, string Upcoming, string Main) headingColors = default, bool mergeMainTasks = false,
+        (List<ItemUse> Barters, List<ItemUse> Crafts) uses = default,
+        (int Barters, int Crafts) limits = default, Func<string, string> barterSource = null)
     {
         var categories = GetBadgeCategories(item, home);
         if (futureQuestLimit == 0)
@@ -257,7 +392,7 @@ internal sealed class ProfileIndex
             categories &= ~BadgeCategory.Available;
         }
 
-        if (categories == BadgeCategory.None)
+        if (categories == BadgeCategory.None && uses.Barters?.Count is not > 0 && uses.Crafts?.Count is not > 0)
         {
             return string.Empty;
         }
@@ -282,26 +417,45 @@ internal sealed class ProfileIndex
 
         if (_byTemplate.TryGetValue(item.TemplateId, out var requirements))
         {
-            if ((categories & BadgeCategory.Active) != 0)
+            if (!mergeMainTasks && GetMainCategories(item) != BadgeCategory.None)
             {
-                AppendQuestGroup(text, requirements, item, detail, EQuestStatus.Started, "Active", "#67FF20",
-                    questSource, layout, questSpacing);
+                AppendTasks(true);
             }
 
-            var upcomingHeading = (categories & BadgeCategory.Available) != 0 &&
-                AppendQuestGroup(text, requirements, item, detail, EQuestStatus.AvailableForStart, "Upcoming", "#FF72E3",
-                    questSource, layout, questSpacing);
+            AppendTasks(false);
 
-            if ((categories & BadgeCategory.Future) != 0)
+            void AppendTasks(bool main)
             {
-                AppendQuestGroup(text, requirements, item, detail, EQuestStatus.Locked, "Upcoming", "#FF72E3",
-                    questSource, layout, questSpacing, futureQuestLimit, showFutureOverflow, upcomingHeading);
+                bool? filter = mergeMainTasks ? null : main;
+                var active = main ? "Main tasks · Active" : "Active";
+                var upcoming = main ? "Main tasks · Upcoming" : "Upcoming";
+                var activeColor = main ? headingColors.Main : headingColors.Active;
+                var upcomingColor = main ? headingColors.Main : headingColors.Upcoming;
+
+                if ((categories & BadgeCategory.Active) != 0)
+                {
+                    AppendQuestGroup(text, requirements, item, detail, EQuestStatus.Started, active,
+                        activeColor, questSource, layout, questSpacing, mainTasks: filter);
+                }
+
+                var headingWritten = (categories & BadgeCategory.Available) != 0 &&
+                    AppendQuestGroup(text, requirements, item, detail, EQuestStatus.AvailableForStart,
+                        upcoming, upcomingColor, questSource, layout, questSpacing, mainTasks: filter);
+
+                if ((categories & BadgeCategory.Future) != 0)
+                {
+                    AppendQuestGroup(text, requirements, item, detail, EQuestStatus.Locked, upcoming,
+                        upcomingColor, questSource, layout, questSpacing, futureQuestLimit,
+                        showFutureOverflow, headingWritten, filter);
+                }
             }
         }
 
-        layout?.InsertSources(text, detail);
         var hideout = home == null ? _hideoutNeeds : home.Hideout;
         hideout?.AppendTooltip(text, item.TemplateId, counts, detail);
+        Plugin.AppendUses(text, uses.Barters, false, limits.Barters, detail, layout, barterSource);
+        Plugin.AppendUses(text, uses.Crafts, true, limits.Crafts, detail);
+        layout?.InsertSources(text, detail);
         return text.ToString();
     }
 
@@ -309,7 +463,7 @@ internal sealed class ProfileIndex
         (string Start, string End) detail, EQuestStatus status, string label, string color,
         Func<string, string> questSource, QuestTooltipLayout layout,
         (string AfterHeading, string BetweenQuests) questSpacing, int limit = int.MaxValue,
-        bool showOverflow = false, bool headingWritten = false)
+        bool showOverflow = false, bool headingWritten = false, bool? mainTasks = null)
     {
         var questCount = 0;
         string lastQuest = null;
@@ -317,6 +471,11 @@ internal sealed class ProfileIndex
         {
             var group = requirement.Status == EQuestStatus.AvailableAfter ? EQuestStatus.Locked : requirement.Status;
             if (group != status || (requirement.Active && requirement.FoundInRaid && !item.MarkedAsSpawnedInSession))
+            {
+                continue;
+            }
+
+            if (mainTasks.HasValue && IsMainTask(requirement.Quest) != mainTasks.Value)
             {
                 continue;
             }
@@ -396,22 +555,9 @@ internal sealed class ProfileIndex
                 text.Append(detail.Start).Append("<color=#FFD56A>FiR</color>").Append(detail.End);
             }
 
-            if (newQuest)
+            if (newQuest && questSource != null)
             {
-                var source = questSource?.Invoke(lastQuest);
-                if (!string.IsNullOrWhiteSpace(source))
-                {
-                    source = source.Trim().Replace('<', '‹').Replace('>', '›').Replace('\r', ' ').Replace('\n', ' ');
-                    if (layout != null)
-                    {
-                        layout.QueueSource(objectiveStart, text.Length, source);
-                    }
-                    else
-                    {
-                        text.Append(detail.Start).Append("<color=#71DFC0>").Append(source)
-                            .Append("</color>").Append(detail.End);
-                    }
-                }
+                QuestTooltipLayout.AppendOrQueueSource(text, objectiveStart, questSource(lastQuest), detail, layout);
             }
         }
 
@@ -427,16 +573,35 @@ internal sealed class ProfileIndex
 
     private string QuestName(QuestTemplate template)
     {
+        _serverQuests.TryGetValue(template.Id, out var entry);
+        if (_chapters.TryGetValue(template.Id, out var chapterId))
+        {
+            var chapterKey = chapterId + " name";
+            var chapter = chapterKey.Localized(null);
+            if (!string.IsNullOrWhiteSpace(chapter) && chapter != chapterKey)
+            {
+                return chapter;
+            }
+        }
+
         var name = template.Name;
-        return (string.IsNullOrEmpty(name) || name == template.NameLocaleKey) &&
-            _serverQuests.TryGetValue(template.Id, out var entry) && !string.IsNullOrEmpty(entry.Name)
-                ? entry.Name
-                : name;
+        var key = template.Id + " name";
+        if (!string.IsNullOrWhiteSpace(name) && name != template.NameLocaleKey && name != key)
+        {
+            return name;
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.Name) && entry.Name != key && entry.Name != template.NameLocaleKey)
+        {
+            return entry.Name;
+        }
+
+        return IsMainTask(template) ? "Main task" : "Quest";
     }
 
     private void AddMissingQuests()
     {
-        var known = new Dictionary<string, QuestDataClass>(StringComparer.Ordinal);
+        var known = new Dictionary<string, QuestStatusData>(StringComparer.Ordinal);
         if (_profile.QuestsData != null)
         {
             foreach (var quest in _profile.QuestsData)
@@ -454,7 +619,7 @@ internal sealed class ProfileIndex
 
             var quest = known.TryGetValue(pair.Key, out var data)
                 ? data
-                : new QuestDataClass { Id = pair.Key, Status = EQuestStatus.Locked };
+                : new QuestStatusData { Id = pair.Key, Status = EQuestStatus.Locked };
             UpdateQuest(quest, pair.Value.Template);
         }
     }
@@ -474,9 +639,16 @@ internal sealed class ProfileIndex
                 continue;
             }
 
+            if (data.Type == "CompletableItem" && data.Targets.Length == 1)
+            {
+                conditions.Add(new ConditionCompletableItem { id = data.Id, target = data.Targets[0] });
+                continue;
+            }
+
             ConditionMultipleTargets condition = data.Type switch
             {
                 "FindItem" => new ConditionFindItem(),
+                "HasItem" => new ConditionHasItem(),
                 "HandoverItem" => new ConditionHandoverItem(),
                 "LeaveItemAtLocation" => new ConditionLeaveItemAtLocation(),
                 _ => null
@@ -518,7 +690,7 @@ internal sealed class ProfileIndex
         };
     }
 
-    private void UpdateQuest(QuestDataClass quest, QuestTemplate template)
+    private void UpdateQuest(QuestStatusData quest, QuestTemplate template)
     {
         if (_byQuest.TryGetValue(quest.Id, out var old))
         {
@@ -538,7 +710,7 @@ internal sealed class ProfileIndex
         }
 
         var active = quest.Status == EQuestStatus.Started;
-        if (!active && template is RepeatableQuestTemplate)
+        if (!active && template.TryCast<RepeatableQuestTemplate>() != null)
         {
             return;
         }
@@ -555,15 +727,41 @@ internal sealed class ProfileIndex
             return;
         }
 
-        var findsByHandover = PairFindAndHandover(conditions);
+        var story = IsMainTask(template);
         List<Requirement> added = null;
-        foreach (var condition in conditions)
+        var objectives = new List<ConditionMultipleTargets>();
+        foreach (var entry in conditions)
         {
-            if (condition is not ConditionMultipleTargets item || item.target == null ||
-                (item is not ConditionFindItem && item is not ConditionHandoverItem &&
-                    item is not ConditionLeaveItemAtLocation) ||
-                (item is ConditionFindItem find && (find.TargetIsCategory ||
-                    findsByHandover?.ContainsValue(find) == true)))
+            if (story && entry.TryCast<ConditionCompletableItem>() is { } completion)
+            {
+                if (IsTemplateId(completion.target) && Remaining(quest, completion, 1) > 0)
+                {
+                    AddRequirement(new Requirement((MongoID)completion.target, template, quest.Status));
+                }
+
+                continue;
+            }
+
+            // Resolve the native subtype before matching or pairing objectives.
+            ConditionMultipleTargets objective = entry.TryCast<ConditionHandoverItem>();
+            if (story)
+            {
+                objective ??= entry.TryCast<ConditionHasItem>();
+            }
+
+            objective ??= entry.TryCast<ConditionFindItem>();
+            objective ??= entry.TryCast<ConditionLeaveItemAtLocation>();
+            if (objective?.target != null)
+            {
+                objectives.Add(objective);
+            }
+        }
+
+        var findsByHandover = PairFindAndHandover(objectives);
+        foreach (var item in objectives)
+        {
+            if (item is ConditionFindItem find &&
+                (find.TargetIsCategory || findsByHandover?.ContainsValue(find) == true))
             {
                 continue;
             }
@@ -600,15 +798,7 @@ internal sealed class ProfileIndex
                     }
                 }
 
-                if (!_byTemplate.TryGetValue(id, out var list))
-                {
-                    list = new List<Requirement>();
-                    _byTemplate.Add(id, list);
-                }
-
-                list.Add(requirement);
-                (added ??= new List<Requirement>()).Add(requirement);
-                _changedTemplates.Add(id);
+                AddRequirement(requirement);
             }
         }
 
@@ -616,13 +806,27 @@ internal sealed class ProfileIndex
         {
             _byQuest[quest.Id] = added;
         }
+
+        void AddRequirement(Requirement requirement)
+        {
+            if (!_byTemplate.TryGetValue(requirement.Template, out var list))
+            {
+                list = new List<Requirement>();
+                _byTemplate.Add(requirement.Template, list);
+            }
+
+            list.Add(requirement);
+            (added ??= new List<Requirement>()).Add(requirement);
+            _changedTemplates.Add(requirement.Template);
+        }
     }
 
-    private float Remaining(QuestDataClass quest, Condition condition)
+    private float Remaining(QuestStatusData quest, Condition condition, float? count = null)
     {
+        var quantity = count ?? condition.value;
         if (quest.Status != EQuestStatus.Started)
         {
-            return Math.Max(0, condition.value);
+            return Math.Max(0, quantity);
         }
 
         if (quest.CompletedConditions?.Contains(condition.id) == true)
@@ -631,8 +835,8 @@ internal sealed class ProfileIndex
         }
 
         return _profile.TaskConditionCounters?.TryGetValue(condition.id, out var counter) == true
-            ? Math.Max(0, condition.value - counter.Value)
-            : Math.Max(0, condition.value);
+            ? Math.Max(0, quantity - counter.Value)
+            : Math.Max(0, quantity);
     }
 
     private static Dictionary<ConditionHandoverItem, ConditionFindItem> PairFindAndHandover(
@@ -649,7 +853,8 @@ internal sealed class ProfileIndex
             ConditionFindItem match = null;
             foreach (var candidate in conditions)
             {
-                if (candidate is not ConditionFindItem find || find.TargetIsCategory || find.target == null ||
+                if (candidate is not ConditionFindItem find || find is ConditionHasItem ||
+                    find.TargetIsCategory || find.target == null ||
                     !SameRequirement(handover, find))
                 {
                     continue;
@@ -704,10 +909,20 @@ internal sealed class ProfileIndex
     private static bool SameRequirement(ConditionHandoverItem handover, ConditionFindItem find)
     {
         if (handover.value != find.value || handover.compareMethod != find.compareMethod ||
-            handover.ParentId != find.ParentId || handover.onlyFoundInRaid != find.onlyFoundInRaid ||
+            handover.onlyFoundInRaid != find.onlyFoundInRaid ||
             handover.minDurability != find.minDurability || handover.maxDurability != find.maxDurability ||
             handover.dogtagLevel != find.dogtagLevel || handover.isEncoded != find.isEncoded ||
             handover.target.Length != find.target.Length)
+        {
+            return false;
+        }
+
+        // Story tasks can nest the find step directly under its matching handover.
+        var parent = find.ParentId;
+        var handoverParent = handover.ParentId;
+        var sameParent = parent.HasValue == handoverParent.HasValue &&
+            (!parent.HasValue || parent.Value == handoverParent.Value);
+        if (!sameParent && (!parent.HasValue || parent.Value != handover.id))
         {
             return false;
         }
@@ -749,17 +964,30 @@ internal sealed class ProfileIndex
         Hideout = 1,
         Future = 2,
         Active = 4,
-        Available = 8
+        Available = 8,
+        Uses = 16,
+        Main = 32
     }
 
     private struct Badge
     {
+        public BadgeCategory MainFoundInRaid;
+        public BadgeCategory MainOrdinary;
         public BadgeCategory ForFoundInRaid;
         public BadgeCategory ForOrdinaryItem;
     }
 
     private sealed class Requirement
     {
+        public Requirement(MongoID template, QuestTemplate quest, EQuestStatus status)
+        {
+            Template = template;
+            Quest = quest;
+            Status = status;
+            Remaining = 1;
+            Action = "Use";
+        }
+
         public Requirement(MongoID template, QuestTemplate quest, ConditionMultipleTargets condition,
             EQuestStatus status, float remaining, float findRemaining)
         {
@@ -774,6 +1002,7 @@ internal sealed class ProfileIndex
             IsPlacement = condition is ConditionLeaveItemAtLocation;
             Action = condition switch
             {
+                ConditionHasItem => "Have",
                 ConditionFindItem => "Find",
                 ConditionHandoverItem when findRemaining > 0 && remaining > 0 => "Find + hand over",
                 ConditionHandoverItem when findRemaining > 0 => "Find",

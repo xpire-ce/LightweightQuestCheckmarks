@@ -1,5 +1,4 @@
 using System;
-using BepInEx.Bootstrap;
 using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
@@ -15,13 +14,14 @@ public sealed partial class Plugin
 
     private void BindPriceTooltipSpacing()
     {
-        if (!Chainloader.PluginInfos.TryGetValue(PriceModId, out var plugin) || plugin.Instance == null)
+        if (!IL2CPPChainloader.Instance.Plugins.TryGetValue(PriceModId, out var plugin) || plugin.Instance == null)
         {
             return;
         }
 
         var show = AccessTools.Method(typeof(SimpleTooltip), nameof(SimpleTooltip.Show),
-            new[] { typeof(string), typeof(Vector2?), typeof(float), typeof(float?) });
+            new[] { typeof(string), typeof(Il2CppSystem.Nullable<Vector2>), typeof(float),
+                typeof(Il2CppSystem.Nullable<float>), typeof(bool) });
         if (show == null)
         {
             return;
@@ -39,7 +39,7 @@ public sealed partial class Plugin
         }
         catch (Exception error)
         {
-            Logger.LogDebug($"Could not enable spacing for Show Me The Money. {error.GetBaseException().Message}");
+            Log.LogDebug($"Could not enable spacing for Show Me The Money. {error.GetBaseException().Message}");
         }
     }
 

@@ -34,8 +34,22 @@ internal sealed class StashCounts
 
     public Dictionary<MongoID, (int Total, int FoundInRaid)> Capture(Item root, Item equipment)
     {
-        Apply(root, equipment);
-        return new Dictionary<MongoID, (int Total, int FoundInRaid)>(_totals);
+        try
+        {
+            Apply(root, equipment);
+            return new Dictionary<MongoID, (int Total, int FoundInRaid)>(_totals);
+        }
+        catch
+        {
+            // Root seeding may have stopped partway through.
+            _root = null;
+            _equipment = null;
+            _items.Clear();
+            _totals.Clear();
+            _loadoutTotals.Clear();
+            DiscardPending();
+            throw;
+        }
     }
 
     public void DiscardPending()
@@ -73,7 +87,7 @@ internal sealed class StashCounts
 
                 var location = FindLocation(item);
                 _items.TryGetValue(item.Id, out var previous);
-                if (location != previous.Location && item is CompoundItem)
+                if (location != previous.Location && item.TryCast<CompoundItem>() != null)
                 {
                     foreach (var child in item.GetAllItems())
                     {
@@ -108,7 +122,7 @@ internal sealed class StashCounts
     {
         // Detached items can still be queued when a removal is applied.
         var address = item.CurrentAddress;
-        while (address != null && address is not OwnerItself)
+        while (address != null && address.TryCast<OwnerItself>() == null)
         {
             var parent = address.Container?.ParentItem;
             if (parent == null)

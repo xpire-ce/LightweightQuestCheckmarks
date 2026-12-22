@@ -1,13 +1,15 @@
+using System.Collections.Generic;
 using BepInEx.Configuration;
 using EFT;
 using EFT.Hideout;
-using EFT.InventoryLogic;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using HarmonyLib;
 
 namespace LightweightQuestCheckmarks;
 
 public sealed partial class Plugin
 {
+    private readonly List<Il2CppSystem.Action> _hideoutUnsubscribers = new();
     private ConfigEntry<bool> _showHideout;
     private HideoutRepresentation _trackedHideout;
     private ProfileIndex _hideoutIndex;
@@ -25,16 +27,50 @@ public sealed partial class Plugin
             StopTrackingHideout();
             _trackedHideout = hideout;
             _hideoutIndex = index;
+
+            foreach (var area in hideout.AreaDatas)
+            {
+                if (area?.Template == null || !area.Template.Enabled)
+                {
+                    continue;
+                }
+
+                var upgrading = HideoutRequirements.UpgradeInProgress(area.Status);
+                Il2CppSystem.Action<bool> levelChanged = (System.Action<bool>)(_ => Refresh());
+                Il2CppSystem.Action statusChanged = (System.Action)(() =>
+                {
+                    var current = HideoutRequirements.UpgradeInProgress(area.Status);
+                    if (current != upgrading)
+                    {
+                        upgrading = current;
+                        Refresh();
+                    }
+                });
+
+                _hideoutUnsubscribers.Add(area.LevelUpdated.Subscribe(levelChanged));
+                _hideoutUnsubscribers.Add(area.StatusUpdated.Subscribe(statusChanged));
+            }
         }
 
-        if (_showHideout.Value)
+        Refresh();
+
+        void Refresh()
         {
-            QueueHideoutUpdate();
+            if (_showHideout.Value && _trackedHideout == hideout)
+            {
+                QueueHideoutUpdate();
+            }
         }
     }
 
     private void StopTrackingHideout()
     {
+        foreach (var unsubscribe in _hideoutUnsubscribers)
+        {
+            unsubscribe?.Invoke();
+        }
+
+        _hideoutUnsubscribers.Clear();
         if (_hideoutIndex is { Failed: false } && _showHideout.Value)
         {
             _hideoutIndex.UseHideout(null);
@@ -54,20 +90,18 @@ public sealed partial class Plugin
         }
     }
 
-    private void AreaChanged(AreaData area)
+    // The one-argument overload returns a Task before the area data is ready.
+    [HarmonyPatch(typeof(HideoutRepresentation), "Init", new[]
     {
-        if (_showHideout.Value && _trackedHideout != null && _trackedHideout.AreaDatas?.Contains(area) == true)
-        {
-            QueueHideoutUpdate();
-        }
-    }
-
-    [HarmonyPatch(typeof(HideoutRepresentation), nameof(HideoutRepresentation.SetInventoryController))]
-    private static class HideoutInventoryAssigned
+        typeof(IEftSession), typeof(Il2CppReferenceArray<AreaTemplate>), typeof(Il2CppReferenceArray<QteData>),
+        typeof(HideoutSettings), typeof(ProductionSchemesCollection),
+        typeof(HideoutCustomizationOffersCollection), typeof(HideoutAreasInfo)
+    })]
+    private static class HideoutInitialized
     {
-        private static void Postfix(HideoutRepresentation __instance, InventoryController __0)
+        private static void Postfix(HideoutRepresentation __instance, IEftSession __0)
         {
-            _plugin.TrackHideout(__instance, __0?.Profile as Profile);
+            _plugin.TrackHideout(__instance, __0?.Profile);
         }
     }
 
@@ -79,43 +113,6 @@ public sealed partial class Plugin
             if (ReferenceEquals(__instance, _plugin._trackedHideout))
             {
                 _plugin.StopTrackingHideout();
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(AreaData), nameof(AreaData.CurrentLevel), MethodType.Setter)]
-    private static class HideoutLevelChanged
-    {
-        private static void Prefix(AreaData __instance, int __0)
-        {
-            if (__instance.CurrentLevel != __0)
-            {
-                _plugin.AreaChanged(__instance);
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(AreaData), nameof(AreaData.Status), MethodType.Setter)]
-    private static class HideoutStatusChanged
-    {
-        private static void Prefix(AreaData __instance, EAreaStatus __0)
-        {
-            if (HideoutRequirements.UpgradeInProgress(__instance.Status) != HideoutRequirements.UpgradeInProgress(__0))
-            {
-                _plugin.AreaChanged(__instance);
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(ItemRequirement), nameof(ItemRequirement.IntCount), MethodType.Setter)]
-    private static class HideoutQuantityChanged
-    {
-        private static void Prefix(ItemRequirement __instance, int __0)
-        {
-            if (_plugin._showHideout.Value && __instance.IntCount != __0 &&
-                _plugin._hideoutIndex?.TracksHideoutRequirement(__instance) == true)
-            {
-                _plugin.QueueHideoutUpdate();
             }
         }
     }

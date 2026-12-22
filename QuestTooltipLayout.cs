@@ -15,7 +15,7 @@ internal sealed class QuestTooltipLayout
     private readonly float _defaultWidth;
     private readonly float _widthCap;
     private float _titleWidth;
-    private List<(int Start, int End, string Name)> _sources;
+    private List<(int Start, int End, string Name, bool KeepVisible)> _sources;
 
     public QuestTooltipLayout(TMP_Text label, float defaultWidth, float screenWidth)
     {
@@ -77,9 +77,23 @@ internal sealed class QuestTooltipLayout
         }
     }
 
-    public void QueueSource(int start, int end, string source)
+    public static void AppendOrQueueSource(StringBuilder text, int rowStart, string source,
+        (string Start, string End) detail, QuestTooltipLayout layout, bool keepVisible = false)
     {
-        (_sources ??= new()).Add((start, end, source));
+        if (string.IsNullOrWhiteSpace(source))
+        {
+            return;
+        }
+
+        source = source.Trim().Replace('<', '‹').Replace('>', '›').Replace('\r', ' ').Replace('\n', ' ');
+        if (layout != null)
+        {
+            (layout._sources ??= new()).Add((rowStart, text.Length, source, keepVisible));
+        }
+        else
+        {
+            text.Append(detail.Start).Append("<color=#71DFC0>").Append(source).Append("</color>").Append(detail.End);
+        }
     }
 
     public void InsertSources(StringBuilder text, (string Start, string End) detail)
@@ -95,15 +109,50 @@ internal sealed class QuestTooltipLayout
         for (var i = _sources.Count - 1; i >= 0; i--)
         {
             var source = _sources[i];
-            var row = separateLine ? "  " : text.ToString(source.Start, source.End - source.Start) + detail.Start;
+            var objective = separateLine ? "  " : text.ToString(source.Start, source.End - source.Start);
+            var row = separateLine ? objective : objective + detail.Start;
             var available = width - Measure(row + detail.End);
             var name = FitSource(source.Name, available, measure);
+            var separator = detail.Start;
+            if (name.Length == 0 && source.KeepVisible && !separateLine)
+            {
+                name = FitSourceOnWrappedRow(objective, source.Name, detail, width);
+                if (name.Length == 0)
+                {
+                    separator = "\n    ";
+                    name = FitSource(source.Name, width - Measure("    "), measure);
+                }
+            }
+
             if (name.Length > 0)
             {
-                text.Insert(source.End, detail.Start + "<nobr><color=#71DFC0>" + name +
-                    "</color>" + detail.End + "</nobr>");
+                var ending = separator == detail.Start ? detail.End : "";
+                text.Insert(source.End, FormatSource(separator, name, ending));
             }
         }
+    }
+
+    private string FitSourceOnWrappedRow(string objective, string name, (string Start, string End) detail, float width)
+    {
+        var height = MeasureHeight(objective, width);
+        // Compare the wrapped row before and after the source instead of measuring it as one long line.
+        return FitSource(name, height + 0.1f, candidate =>
+            MeasureHeight(objective + FormatSource(detail.Start, candidate, detail.End), width));
+    }
+
+    private float MeasureHeight(string text, float width)
+    {
+        return _label.GetPreferredValues(text, width, float.PositiveInfinity).y;
+    }
+
+    private static string FormatSource(string separator, string name, string ending)
+    {
+        if (separator.StartsWith("\n", StringComparison.Ordinal))
+        {
+            return separator + "<nobr><color=#71DFC0>" + name + "</color>" + ending + "</nobr>";
+        }
+
+        return "<nobr>" + separator + "<color=#71DFC0>" + name + "</color>" + ending + "</nobr>";
     }
 
     private static string FitSource(string name, float available, Func<string, float> measure)

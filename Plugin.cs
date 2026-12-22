@@ -15,23 +15,23 @@ using UnityEngine.UI;
 
 namespace LightweightQuestCheckmarks;
 
-[BepInPlugin(Id, "Lightweight Quest Checkmarks", "1.0.0")]
+[BepInPlugin(Id, "Lightweight Quest Checkmarks", "2.0.0")]
 [BepInDependency(AqcId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(ModSourceId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PriceModId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(ConfigurationManagerId, BepInDependency.DependencyFlags.SoftDependency)]
-[BepInDependency("com.SPT.core")]
-public sealed partial class Plugin : BaseUnityPlugin
+[BepInDependency("com.sptushonka.core")]
+public sealed partial class Plugin : BasePlugin
 {
     private const string Id = "com.xpire.lightweightquestcheckmarks";
     private const string AqcId = "com.zgfuedkx.allquestscheckmarks";
     private const string TooltipPlaceholder = "Quest requirements";
     private static Plugin _plugin;
 
+    private ProfileIndex _menuIndex;
+    private ProfileIndex _raidIndex;
+
     private readonly ConditionalWeakTable<Profile, ProfileIndex> _profiles = new();
-    private readonly ConditionalWeakTable<ItemController, ProfileIndex> _controllers = new();
-    private readonly ConditionalWeakTable<QuestController, ProfileIndex> _questControllers = new();
-    private readonly ConditionalWeakTable<Quest, ProfileIndex> _subscribedQuests = new();
     private readonly Dictionary<QuestItemViewPanel, Binding> _views = new();
     private HashSet<ProfileIndex> _pending = new();
     private HashSet<ProfileIndex> _updating = new();
@@ -49,34 +49,20 @@ public sealed partial class Plugin : BaseUnityPlugin
     private ConfigEntry<string> _tooltipSeparator;
     private (string AfterHeading, string BetweenQuests) _questSpacing;
 
-    private static readonly AccessTools.FieldRef<QuestItemViewPanel, Image> Icon =
-        AccessTools.FieldRefAccess<QuestItemViewPanel, Image>("_questIconImage");
-    private static readonly AccessTools.FieldRef<QuestItemViewPanel, Sprite> QuestSprite =
-        AccessTools.FieldRefAccess<QuestItemViewPanel, Sprite>("_questItemSprite");
-    private static readonly AccessTools.FieldRef<QuestItemViewPanel, TextMeshProUGUI> Label =
-        AccessTools.FieldRefAccess<QuestItemViewPanel, TextMeshProUGUI>("_questItemLabel");
-    private static readonly AccessTools.FieldRef<QuestItemViewPanel, SimpleTooltip> Tooltip =
-        AccessTools.FieldRefAccess<QuestItemViewPanel, SimpleTooltip>("_tooltip");
-    private static readonly AccessTools.FieldRef<QuestItemViewPanel, string> TooltipText =
-        AccessTools.FieldRefAccess<QuestItemViewPanel, string>("_tooltipText");
-    private static readonly AccessTools.FieldRef<SimpleTooltip, TextMeshProUGUI> TooltipLabel =
-        AccessTools.FieldRefAccess<SimpleTooltip, TextMeshProUGUI>("_label");
-    private static readonly AccessTools.FieldRef<SimpleTooltip, float> TooltipDefaultWidth =
-        AccessTools.FieldRefAccess<SimpleTooltip, float>("_defaultWidth");
-
     public static bool IsNeededForQuest(Profile profile, Item item)
     {
         var plugin = _plugin;
-        if (plugin == null || profile == null || item == null || item.QuestItem ||
-            (plugin._excludeCurrency.Value && item is Money) || !plugin._profiles.TryGetValue(profile, out var index))
+        if (plugin == null || profile == null || item == null ||
+            (plugin._excludeCurrency.Value && item.TryCast<Money>() != null) || !plugin._profiles.TryGetValue(profile, out var index))
         {
             return false;
         }
 
-        return plugin._badgeByCategory[(int)index.GetQuestCategories(item)] != ProfileIndex.BadgeCategory.None;
+        var categories = item.QuestItem ? index.GetMainCategories(item) : index.GetQuestCategories(item);
+        return !index.Failed && plugin._badgeByCategory[(int)categories] != ProfileIndex.BadgeCategory.None;
     }
 
-    private void Awake()
+    public override void Load()
     {
         _showHideout = Config.Bind("Tooltip", "Show hideout requirements", false,
             "Show item requirements for unbuilt hideout levels on stash checkmarks.");
@@ -118,16 +104,17 @@ public sealed partial class Plugin : BaseUnityPlugin
         spacing.SettingChanged += (_, _) => UpdateSpacing();
 
         BindBadgeColors();
+        BindItemUses();
         _harmony = new Harmony(Id);
 
         var panelShow = AccessTools.Method(typeof(QuestItemViewPanel), nameof(QuestItemViewPanel.Show),
-            new[] { typeof(Profile), typeof(Item), typeof(SimpleTooltip) });
+            new[] { typeof(QuestController), typeof(Item), typeof(SimpleTooltip), typeof(Il2CppSystem.Action) });
         var existing = Harmony.GetPatchInfo(panelShow);
-        if (BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey(AqcId))
+        if (IL2CPPChainloader.Instance.Plugins.ContainsKey(AqcId))
         {
             const string reason = "LQC is inactive because All Quests Checkmarks is installed. Remove AQC and restart to use LQC.";
             BindInactiveStatus(reason);
-            Logger.LogWarning(reason);
+            Log.LogWarning(reason);
             BindQuestSources();
             return;
         }
@@ -136,12 +123,13 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             const string reason = "LQC is inactive because another mod already patches the quest panel.";
             BindInactiveStatus(reason);
-            Logger.LogWarning(reason);
+            Log.LogWarning(reason);
             BindQuestSources();
             return;
         }
 
         _plugin = this;
+        AddComponent<UpdateRunner>();
         try
         {
             _harmony.PatchAll(typeof(Plugin).Assembly);
@@ -152,7 +140,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             _harmony.UnpatchSelf();
             _plugin = null;
             BindInactiveStatus("LQC is inactive because its game hooks could not be installed.");
-            Logger.LogError(error);
+            Log.LogError(error);
         }
 
         BindQuestSources();
@@ -164,8 +152,29 @@ public sealed partial class Plugin : BaseUnityPlugin
         Config.Bind("Status", "Activation", false, new ConfigDescription(reason, tags: new object[] { drawer }));
     }
 
-    private void OnDestroy()
+    public sealed class UpdateRunner : MonoBehaviour
     {
+        public UpdateRunner(IntPtr pointer) : base(pointer)
+        {
+        }
+
+        public void LateUpdate()
+        {
+            _plugin?.LateUpdate();
+        }
+
+        public void OnDestroy()
+        {
+            _plugin?.Shutdown();
+        }
+    }
+
+    private void Shutdown()
+    {
+        _menuIndex?.Disconnect();
+        _raidIndex?.Disconnect();
+        _menuIndex = null;
+        _raidIndex = null;
         _harmony?.UnpatchSelf();
         ClearRaidHome();
         if (_plugin == this)
@@ -178,6 +187,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private void LateUpdate()
     {
         ReceiveCatalogues();
+        ReceiveUses();
         if (_pending.Count > 0 || _refreshAllBadges || _refreshCurrencyBadges)
         {
             var refreshAllBadges = _refreshAllBadges;
@@ -201,7 +211,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     if (!_indexFailureLogged)
                     {
                         _indexFailureLogged = true;
-                        Logger.LogError($"Quest checkmark indexing stopped for this profile. Reload the profile to retry.\n{error}");
+                        Log.LogError($"Quest checkmark indexing stopped for this profile. Reload the profile to retry.\n{error}");
                     }
                     continue;
                 }
@@ -227,7 +237,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 _refreshCurrencyBadges = false;
                 foreach (var binding in _views.Values)
                 {
-                    if (refreshAllBadges || binding.Item is Money)
+                    if (refreshAllBadges || binding.Item?.TryCast<Money>() != null)
                     {
                         _repaint.Add(binding.View);
                     }
@@ -250,7 +260,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     if (!_repaintFailureLogged)
                     {
                         _repaintFailureLogged = true;
-                        Logger.LogError($"Quest checkmark repaint failed. Further repaint errors are suppressed this session.\n{error}");
+                        Log.LogError($"Quest checkmark repaint failed. Further repaint errors are suppressed this session.\n{error}");
                     }
                 }
             }
@@ -270,15 +280,16 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         if (panel != null && _views.Remove(panel, out var binding) && binding.Decorated)
         {
-            var image = Icon(panel);
+            binding.ArmorHover?.Restore(panel);
+            var image = panel._questIconImage;
             if (image != null)
             {
                 image.color = binding.OriginalColor;
                 image.sprite = binding.OriginalSprite;
             }
 
-            Tooltip(panel) = binding.OriginalTooltip;
-            TooltipText(panel) = binding.OriginalTooltipText;
+            panel._tooltip = binding.OriginalTooltip;
+            panel._tooltipText = binding.OriginalTooltipText;
         }
     }
 
@@ -290,7 +301,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             !Eligible(context.ViewType) || context.RootContext is not { } rootContext ||
             !Eligible(rootContext.ViewType) ||
             !context.HasViewComponent(EItemViewComponent.QuestItem) ||
-            controller?.Profile is not Profile profile || !_profiles.TryGetValue(profile, out var index) ||
+            controller?.Profile?.TryCast<Profile>() is not { } profile || !_profiles.TryGetValue(profile, out var index) ||
             index.Failed)
         {
             return;
@@ -298,42 +309,65 @@ public sealed partial class Plugin : BaseUnityPlugin
 
         var item = view.Item;
         var home = _raidHome?.Matches(profile) == true ? _raidHome : null;
-        var priority = _excludeCurrency.Value && item is Money
-            ? ProfileIndex.BadgeCategory.None
-            : _badgeByCategory[(int)index.GetBadgeCategories(item, home)];
+        var priority = ResolveBadge(index, item, home);
         var binding = new Binding(view, index, item, home);
-        if (priority == ProfileIndex.BadgeCategory.None || item.QuestItem || Icon(panel) == null)
+        var stockQuestItem = item.QuestItem &&
+            _badgeByCategory[(int)index.GetMainCategories(item)] == ProfileIndex.BadgeCategory.None;
+        if (priority == ProfileIndex.BadgeCategory.None || stockQuestItem || panel._questIconImage == null)
         {
             _views[panel] = binding;
             return;
         }
 
-        var image = Icon(panel);
+        var image = panel._questIconImage;
         binding.OriginalColor = image.color;
         binding.OriginalSprite = image.sprite;
-        binding.OriginalTooltip = Tooltip(panel);
-        binding.OriginalTooltipText = TooltipText(panel);
+        binding.OriginalTooltip = panel._tooltip;
+        binding.OriginalTooltipText = panel._tooltipText;
+        binding.ArmorHover = ArmorHover.Attach(view, panel, item);
         binding.Decorated = true;
         _views[panel] = binding;
-        TooltipText(panel) = TooltipPlaceholder;
-        image.sprite = QuestSprite(panel);
+
+        panel._tooltipText = TooltipPlaceholder;
+        var foundInRaid = item.MarkedAsSpawnedInSession;
+        image.sprite = priority == ProfileIndex.BadgeCategory.Uses ? panel._foundInRaidSprite : panel._questItemSprite;
+
         if (!panel.gameObject.activeSelf)
         {
-            if (Label(panel) != null)
+            if (panel._questItemLabel != null)
             {
-                Label(panel).gameObject.SetActive(false);
+                panel._questItemLabel.gameObject.SetActive(false);
             }
 
-            Tooltip(panel) = ui.Tooltip;
+            panel._tooltip = ui.Tooltip;
             panel.ShowGameObject();
         }
 
-        image.color = BadgeColor(priority, item.MarkedAsSpawnedInSession);
+        image.color = BadgeColor(priority, foundInRaid, binding.OriginalColor);
+    }
+
+    private ProfileIndex FindController(QuestController controller)
+    {
+        if (_menuIndex?.Controller == controller)
+        {
+            return _menuIndex;
+        }
+
+        return _raidIndex?.Controller == controller ? _raidIndex : null;
+    }
+
+    private void QueueProfileUpdate(ProfileIndex index)
+    {
+        if (!index.Failed)
+        {
+            _pending.Add(index);
+        }
     }
 
     private void InventoryChanged(ItemController controller, Item item)
     {
-        if (item != null && _controllers.TryGetValue(controller, out var index) && !index.Failed)
+        var index = _menuIndex?.InventoryController == controller ? _menuIndex : _raidIndex;
+        if (item != null && index is { Failed: false } && index.InventoryController == controller)
         {
 
             index.Counts.Touch(item);
@@ -355,6 +389,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         public ProfileIndex Index { get; }
         public Item Item { get; }
         public RaidHome Home { get; }
+        public ArmorHover ArmorHover { get; set; }
         public bool Decorated { get; set; }
         public Color OriginalColor { get; set; }
         public Sprite OriginalSprite { get; set; }
@@ -365,50 +400,47 @@ public sealed partial class Plugin : BaseUnityPlugin
     private sealed class ConfigurationManagerAttributes
     {
         public Action<ConfigEntryBase> CustomDrawer;
-    }
-
-    [HarmonyPatch(typeof(TaskConditionCounter), nameof(TaskConditionCounter.Value), MethodType.Setter)]
-    private static class QuestCounterChanged
-    {
-        private static void Prefix(TaskConditionCounter __instance, out int __state)
-        {
-            __state = __instance.Value;
-        }
-
-        private static void Postfix(TaskConditionCounter __instance, int __state)
-        {
-            if (__instance.Value != __state && __instance.Conditional is Quest quest)
-            {
-                QuestManaged.Changed(quest);
-            }
-        }
+        public int Order;
     }
 
     [HarmonyPatch(typeof(QuestController), MethodType.Constructor,
         new[] { typeof(Profile), typeof(InventoryController) })]
     private static class QuestControllerCreated
     {
-        private static void Postfix(QuestController __instance, Profile __0, InventoryController __1)
+        private static void Prefix(QuestController __instance, Profile __0, InventoryController __1)
         {
             var index = _plugin._profiles.GetValue(__0, profile => new ProfileIndex(profile));
-            _plugin._questControllers.Add(__instance, index);
-            if (__1 != null)
+            if (__0.Inventory?.Stash == null)
             {
-                _plugin._controllers.Remove(__1);
-                _plugin._controllers.Add(__1, index);
+                _plugin._raidIndex?.Disconnect();
+                _plugin._raidIndex = index;
+            }
+            else
+            {
+                _plugin._menuIndex?.Disconnect();
+                _plugin._menuIndex = index;
             }
 
+            index.Connect(__instance, __1, _plugin.QueueProfileUpdate);
+        }
+
+        private static void Postfix(QuestController __instance)
+        {
+            _plugin.FindController(__instance)?.WatchConditions();
         }
     }
 
     [HarmonyPatch(typeof(QuestController), "CreateConditionalList")]
     private static class QuestBookCreated
     {
-        private static void Postfix(QuestController __instance)
+        private static void Postfix(QuestController __instance, ConditionalBook<Quest> __result)
         {
-            if (_plugin._questControllers.TryGetValue(__instance, out var index) && !index.Failed)
+            if (_plugin.FindController(__instance) is { Failed: false } index)
             {
-                index.UseBook(__instance.Quests);
+                index.WatchConditions();
+                index.UseBook(__result?.TryCast<QuestBook>() ?? __instance.Quests);
+                _plugin._questBookReady = true;
+                _plugin.RequestUsesIfEnabled();
                 _plugin._pending.Add(index);
                 if (!index.CatalogueRequested)
                 {
@@ -424,32 +456,9 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         private static void Postfix(QuestController __instance, Quest __0)
         {
-            if (!_plugin._questControllers.TryGetValue(__instance, out var index) || index.Failed)
+            if (_plugin.FindController(__instance) is { Failed: false } index)
             {
-                return;
-            }
-
-            if (!_plugin._subscribedQuests.TryGetValue(__0, out _))
-            {
-                _plugin._subscribedQuests.Add(__0, index);
-                __0.OnConditionChanged += Changed;
-                __0.OnStatusChanged += StatusChanged;
-            }
-
-            Changed(__0);
-        }
-
-        private static void StatusChanged(Quest quest, bool silent)
-        {
-            Changed(quest);
-        }
-
-        internal static void Changed(Quest quest)
-        {
-            if (_plugin != null && _plugin._subscribedQuests.TryGetValue(quest, out var index) && !index.Failed)
-            {
-                index.QuestChanged(quest);
-                _plugin._pending.Add(index);
+                index.TrackQuest(__0);
             }
         }
     }
@@ -490,18 +499,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
     }
 
-    [HarmonyPatch(typeof(InventoryController), nameof(InventoryController.Inventory), MethodType.Setter)]
-    private static class InventoryReplaced
-    {
-        private static void Postfix(InventoryController __instance)
-        {
-            if (_plugin._controllers.TryGetValue(__instance, out var index) && !index.Failed)
-            {
-                _plugin._pending.Add(index);
-            }
-        }
-    }
-
     [HarmonyPatch(typeof(ItemView), nameof(ItemView.SetQuestItemViewPanel))]
     private static class PanelBinding
     {
@@ -510,8 +507,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             _plugin.Forget(__instance.QuestsItemViewPanel);
         }
 
-        private static void Postfix(ItemView __instance, ItemController ___ItemController,
-            ItemUiContext ___ItemUiContext)
+        private static void Postfix(ItemView __instance)
         {
             if (_plugin._badgeBindingFailed)
             {
@@ -520,12 +516,13 @@ public sealed partial class Plugin : BaseUnityPlugin
 
             try
             {
-                _plugin.Bind(__instance, ___ItemController as InventoryController, ___ItemUiContext);
+                _plugin.Bind(__instance, __instance.ItemController?.TryCast<InventoryController>(),
+                    __instance.ItemUiContext);
             }
             catch (Exception error)
             {
                 _plugin._badgeBindingFailed = true;
-                _plugin.Logger.LogError($"Custom quest badge binding stopped for this session.\n{error}");
+                _plugin.Log.LogError($"Custom quest badge binding stopped for this session.\n{error}");
             }
         }
     }
@@ -539,12 +536,12 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
     }
 
-    [HarmonyPatch(typeof(QuestItemViewPanel), "CG_Awake")]
+    [HarmonyPatch(typeof(QuestItemViewPanel), "_Awake_b__16_0")]
     private static class BadgeHovered
     {
         private static bool Prefix(QuestItemViewPanel __instance, out string __state)
         {
-            __state = TooltipText(__instance);
+            __state = __instance._tooltipText;
             if (!_plugin._views.TryGetValue(__instance, out var binding) || !binding.Decorated)
             {
                 return true;
@@ -552,11 +549,11 @@ public sealed partial class Plugin : BaseUnityPlugin
 
             if (binding.Index.Failed || _plugin._tooltipFailed)
             {
-                TooltipText(__instance) = binding.OriginalTooltipText;
+                __instance._tooltipText = binding.OriginalTooltipText;
                 return true;
             }
 
-            var tooltip = Tooltip(__instance);
+            var tooltip = __instance._tooltip;
             if (tooltip == null)
             {
                 return true;
@@ -564,29 +561,32 @@ public sealed partial class Plugin : BaseUnityPlugin
 
             try
             {
+                binding.ArmorHover?.EnterBadge();
                 _plugin.ShowBadgeTooltip(tooltip, binding);
+                __instance._tooltipShown = true;
                 return false;
             }
             catch (Exception error)
             {
+                binding.ArmorHover?.LeaveBadge();
                 _plugin._tooltipFailed = true;
-                _plugin.Logger.LogError($"Custom quest tooltips stopped for this session. The game tooltip will be used.\n{error}");
-                TooltipText(__instance) = binding.OriginalTooltipText;
+                _plugin.Log.LogError($"Custom quest tooltips stopped for this session. The game tooltip will be used.\n{error}");
+                __instance._tooltipText = binding.OriginalTooltipText;
                 return true;
             }
         }
 
         private static void Finalizer(QuestItemViewPanel __instance, string __state)
         {
-            TooltipText(__instance) = __state;
+            __instance._tooltipText = __state;
         }
     }
 
     private void ShowBadgeTooltip(SimpleTooltip tooltip, Binding binding)
     {
         QuestTooltipLayout layout = null;
-        var label = TooltipLabel(tooltip);
-        var defaultWidth = TooltipDefaultWidth(tooltip);
+        var label = tooltip._label;
+        var defaultWidth = tooltip._defaultWidth;
         if (label != null && defaultWidth > 0)
         {
             var scale = Mathf.Abs(label.rectTransform.lossyScale.x);
@@ -597,10 +597,12 @@ public sealed partial class Plugin : BaseUnityPlugin
             }
         }
 
+        var showSources = _showQuestSources.Value;
         var text = binding.Index.Describe(binding.Item,
             _futureQuestLimit.Value, _showFutureOverflow.Value, _showAvailableQuests.Value,
             _tooltipSeparator.Value, binding.Home,
-            _showQuestSources.Value ? _questSource : null, layout, _questSpacing);
+            showSources ? _questSource : null, layout, _questSpacing, _questHeadingColors, _mergeMainTasks.Value,
+            FindUses(binding.Item), (_barterLimit.Value, _craftLimit.Value), showSources ? _barterSource : null);
         if (!string.IsNullOrEmpty(text))
         {
             ShowCheckmarkTooltip(tooltip, text, layout?.Width);

@@ -60,7 +60,7 @@ public sealed partial class Plugin
             if (!_raidHideoutFailureLogged)
             {
                 _raidHideoutFailureLogged = true;
-                Logger.LogError($"Could not capture home hideout requirements for this raid.\n{error}");
+                Log.LogError($"Could not capture home hideout requirements for this raid.\n{error}");
             }
         }
     }
@@ -87,10 +87,11 @@ public sealed partial class Plugin
         }
         catch (Exception error)
         {
+            _pending.Add(index);
             if (!_raidStashFailureLogged)
             {
                 _raidStashFailureLogged = true;
-                Logger.LogError($"Could not capture home stash counts for this raid.\n{error}");
+                Log.LogError($"Could not capture home stash counts for this raid.\n{error}");
             }
         }
     }
@@ -103,7 +104,7 @@ public sealed partial class Plugin
     }
 
     [HarmonyPatch(typeof(TarkovApplication), nameof(TarkovApplication.LocalGameMatching),
-        new[] { typeof(TimeAndWeatherSettings), typeof(bool) })]
+        new[] { typeof(TimeAndWeatherSettings), typeof(bool), typeof(Il2CppSystem.Threading.CancellationToken) })]
     private static class RaidMatching
     {
         private static void Prefix(TarkovApplication __instance)
@@ -128,6 +129,8 @@ public sealed partial class Plugin
         private static void Prefix()
         {
             _plugin.ClearRaidHome();
+            _plugin._raidIndex?.Disconnect();
+            _plugin._raidIndex = null;
         }
     }
 }

@@ -9,16 +9,10 @@ namespace LightweightQuestCheckmarks;
 internal sealed class HideoutRequirements
 {
     private readonly Dictionary<MongoID, List<Upgrade>> _byTemplate = new();
-    private readonly HashSet<ItemRequirement> _trackedRequirements = new();
 
     public bool Contains(MongoID templateId)
     {
         return _byTemplate.ContainsKey(templateId);
-    }
-
-    public bool Tracks(ItemRequirement requirement)
-    {
-        return _trackedRequirements.Contains(requirement);
     }
 
     public HideoutRequirements Capture()
@@ -37,7 +31,6 @@ internal sealed class HideoutRequirements
     {
         changed?.UnionWith(_byTemplate.Keys);
         _byTemplate.Clear();
-        _trackedRequirements.Clear();
         if (hideout == null || hideout.AreaDatas == null)
         {
             return;
@@ -61,13 +54,12 @@ internal sealed class HideoutRequirements
 
                 foreach (var requirement in stage.Value.Requirements)
                 {
-                    if (requirement is not ItemRequirement { Type: ERequirementType.Item } item ||
+                    if (requirement?.TryCast<ItemRequirement>() is not { Type: ERequirementType.Item } item ||
                         !ProfileIndex.IsTemplateId(item.TemplateId) || IsCurrency(item.TemplateId))
                     {
                         continue;
                     }
 
-                    _trackedRequirements.Add(item);
                     if (item.IntCount <= 0)
                     {
                         continue;

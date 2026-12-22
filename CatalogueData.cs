@@ -1,9 +1,28 @@
+using System.Collections.Generic;
+
 namespace LightweightQuestCheckmarks;
+
+internal sealed class IngredientUses
+{
+    public List<ItemUse> Barters { get; set; }
+    public List<ItemUse> Crafts { get; set; }
+}
+
+internal sealed class ItemUse
+{
+    public string OfferId { get; set; }
+    public string Product { get; set; }
+    public string Name { get; set; }
+    public string Location { get; set; }
+    public double Quantity { get; set; }
+    public int Output { get; set; }
+}
 
 internal sealed class CatalogueQuest
 {
     public string Id { get; set; }
     public string Name { get; set; }
+    public string ChapterId { get; set; }
     public int Prestige { get; set; }
     public CatalogueObjective[] Objectives { get; set; }
 }
