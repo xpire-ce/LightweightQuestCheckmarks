@@ -28,15 +28,20 @@ internal sealed class RaidHome
             (profile.Id == _pmcId || (_scavId != null && profile.Id == _scavId));
     }
 
-    public (int Total, int FoundInRaid) Get(MongoID templateId)
+    public (int Total, int FoundInRaid)? Get(MongoID templateId)
     {
-        return _counts.TryGetValue(templateId, out var counts) ? counts : default;
+        if (_counts == null)
+        {
+            return null;
+        }
+
+        return _counts.TryGetValue(templateId, out var counts) ? counts : (0, 0);
     }
 }
 
 public sealed partial class Plugin
 {
-    private Profile _departingPmc;
+    private string _departingPmcId;
     private HideoutRequirements _departingHideout;
     private RaidHome _raidHome;
     private bool _raidHideoutFailureLogged;
@@ -44,16 +49,33 @@ public sealed partial class Plugin
 
     private void CaptureDepartingHideout(Profile pmc)
     {
-        ClearRaidHome();
-        _departingPmc = pmc;
-        if (!_showHideout.Value || pmc == null || !_profiles.TryGetValue(pmc, out var index) || index.Failed)
+        if (pmc == null || _raidHome?.Matches(pmc) == true)
         {
             return;
         }
 
+        ClearRaidHome();
+        _departingPmcId = pmc.Id;
+        _departingHideout = CaptureHomeHideout(pmc);
+    }
+
+    private HideoutRequirements CaptureHomeHideout(Profile pmc)
+    {
+        if (!_showHideout.Value || pmc == null || pmc.Id != _hideoutProfileId || _trackedHideout == null)
+        {
+            return null;
+        }
+
         try
         {
-            _departingHideout = index.CaptureHideout();
+            if (_hideoutIndex is { Failed: false })
+            {
+                return _hideoutIndex.CaptureHideout();
+            }
+
+            var snapshot = new HideoutRequirements();
+            snapshot.Rebuild(_trackedHideout, null);
+            return snapshot;
         }
         catch (Exception error)
         {
@@ -62,43 +84,48 @@ public sealed partial class Plugin
                 _raidHideoutFailureLogged = true;
                 Log.LogError($"Could not capture home hideout requirements for this raid.\n{error}");
             }
+
+            return null;
         }
     }
 
     private void CaptureRaidHome(Profile pmc, Profile scav)
     {
-        var hideout = ReferenceEquals(pmc, _departingPmc) ? _departingHideout : null;
-        ClearRaidHome();
-        if (pmc?.Inventory?.Stash == null)
+        if (pmc == null || _raidHome?.Matches(pmc) == true)
         {
             return;
         }
 
-        var index = _profiles.GetValue(pmc, profile => new ProfileIndex(profile));
-        if (index.Failed)
-        {
-            return;
-        }
+        var hideout = pmc.Id == _departingPmcId ? _departingHideout : null;
+        hideout ??= CaptureHomeHideout(pmc);
+        _departingPmcId = null;
+        _departingHideout = null;
 
-        try
+        Dictionary<MongoID, (int Total, int FoundInRaid)> counts = null;
+        if (pmc.Inventory?.Stash != null &&
+            _profiles.GetValue(pmc, profile => new ProfileIndex(profile)) is { Failed: false } index)
         {
-            var counts = index.CaptureStash();
-            _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout);
-        }
-        catch (Exception error)
-        {
-            _pending.Add(index);
-            if (!_raidStashFailureLogged)
+            try
             {
-                _raidStashFailureLogged = true;
-                Log.LogError($"Could not capture home stash counts for this raid.\n{error}");
+                counts = index.CaptureStash();
+            }
+            catch (Exception error)
+            {
+                _pending.Add(index);
+                if (!_raidStashFailureLogged)
+                {
+                    _raidStashFailureLogged = true;
+                    Log.LogError($"Could not capture home stash counts for this raid.\n{error}");
+                }
             }
         }
+
+        _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout);
     }
 
     private void ClearRaidHome()
     {
-        _departingPmc = null;
+        _departingPmcId = null;
         _departingHideout = null;
         _raidHome = null;
     }

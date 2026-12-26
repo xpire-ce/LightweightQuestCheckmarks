@@ -133,7 +133,7 @@ public sealed partial class Plugin
             return ProfileIndex.BadgeCategory.None;
         }
 
-        var categories = index.GetBadgeCategories(item, home);
+        var categories = index.GetBadgeCategories(item, home, _showHideout.Value);
         var priority = _badgeByCategory[(int)categories];
         if (priority != ProfileIndex.BadgeCategory.None)
         {

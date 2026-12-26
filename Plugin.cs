@@ -15,7 +15,7 @@ using UnityEngine.UI;
 
 namespace LightweightQuestCheckmarks;
 
-[BepInPlugin(Id, "Lightweight Quest Checkmarks", "2.0.0")]
+[BepInPlugin(Id, "Lightweight Quest Checkmarks", "2.0.1")]
 [BepInDependency(AqcId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(ModSourceId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PriceModId, BepInDependency.DependencyFlags.SoftDependency)]
@@ -65,8 +65,12 @@ public sealed partial class Plugin : BasePlugin
     public override void Load()
     {
         _showHideout = Config.Bind("Tooltip", "Show hideout requirements", false,
-            "Show item requirements for unbuilt hideout levels on stash checkmarks.");
-        _showHideout.SettingChanged += (_, _) => QueueHideoutUpdate();
+            "Show item requirements for unbuilt hideout levels in the stash and in raid.");
+        _showHideout.SettingChanged += (_, _) =>
+        {
+            QueueHideoutUpdate();
+            _refreshAllBadges = true;
+        };
 
         _futureQuestLimit = Config.Bind("Tooltip", "Future quest limit", 5, new ConfigDescription(
             "Maximum locked quests shown under Upcoming. Set to 0 to hide locked quests from tooltips and badges.",
@@ -413,6 +417,12 @@ public sealed partial class Plugin : BasePlugin
             if (__0.Inventory?.Stash == null)
             {
                 _plugin._raidIndex?.Disconnect();
+                if (ReferenceEquals(_plugin._menuIndex, index))
+                {
+                    _plugin._menuIndex.Disconnect();
+                    _plugin._menuIndex = null;
+                }
+
                 _plugin._raidIndex = index;
             }
             else
@@ -600,7 +610,7 @@ public sealed partial class Plugin : BasePlugin
         var showSources = _showQuestSources.Value;
         var text = binding.Index.Describe(binding.Item,
             _futureQuestLimit.Value, _showFutureOverflow.Value, _showAvailableQuests.Value,
-            _tooltipSeparator.Value, binding.Home,
+            _tooltipSeparator.Value, binding.Home, _showHideout.Value,
             showSources ? _questSource : null, layout, _questSpacing, _questHeadingColors, _mergeMainTasks.Value,
             FindUses(binding.Item), (_barterLimit.Value, _craftLimit.Value), showSources ? _barterSource : null);
         if (!string.IsNullOrEmpty(text))

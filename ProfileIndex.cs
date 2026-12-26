@@ -362,11 +362,11 @@ internal sealed class ProfileIndex
         return item.MarkedAsSpawnedInSession ? badge.MainFoundInRaid : badge.MainOrdinary;
     }
 
-    public BadgeCategory GetBadgeCategories(Item item, RaidHome home)
+    public BadgeCategory GetBadgeCategories(Item item, RaidHome home, bool showHideout)
     {
         var categories = GetQuestCategories(item);
         var hideout = home == null ? _hideoutNeeds : home.Hideout;
-        if (!Failed && hideout?.Contains(item.TemplateId) == true)
+        if (showHideout && !Failed && hideout?.Contains(item.TemplateId) == true)
         {
             categories |= BadgeCategory.Hideout;
         }
@@ -375,13 +375,13 @@ internal sealed class ProfileIndex
     }
 
     public string Describe(Item item, int futureQuestLimit, bool showFutureOverflow, bool showAvailable, string separator,
-        RaidHome home, Func<string, string> questSource = null, QuestTooltipLayout layout = null,
+        RaidHome home, bool showHideout, Func<string, string> questSource = null, QuestTooltipLayout layout = null,
         (string AfterHeading, string BetweenQuests) questSpacing = default,
         (string Active, string Upcoming, string Main) headingColors = default, bool mergeMainTasks = false,
         (List<ItemUse> Barters, List<ItemUse> Crafts) uses = default,
         (int Barters, int Crafts) limits = default, Func<string, string> barterSource = null)
     {
-        var categories = GetBadgeCategories(item, home);
+        var categories = GetBadgeCategories(item, home, showHideout);
         if (futureQuestLimit == 0)
         {
             categories &= ~BadgeCategory.Future;
@@ -397,7 +397,7 @@ internal sealed class ProfileIndex
             return string.Empty;
         }
 
-        var counts = home?.Get(item.TemplateId) ?? Counts.Get(item.TemplateId);
+        var counts = home == null ? Counts.Get(item.TemplateId) : home.Get(item.TemplateId);
         var loadout = home == null ? Counts.GetLoadout(item.TemplateId) : default;
         var heading = home != null ? "Home stash" : loadout.Total > 0 ? "Owned" : "In stash";
         (string Start, string End) detail = separator switch
@@ -410,10 +410,17 @@ internal sealed class ProfileIndex
         };
 
         var text = new StringBuilder();
-        text.Append(heading).Append("  <b>")
-            .AppendQuantity(counts.Total + loadout.Total).Append("</b>").Append(detail.Start)
-            .Append("<b>").AppendQuantity(counts.FoundInRaid + loadout.FoundInRaid).Append("</b> FiR")
-            .Append(detail.End);
+        if (counts is { } stash)
+        {
+            text.Append(heading).Append("  <b>")
+                .AppendQuantity(stash.Total + loadout.Total).Append("</b>").Append(detail.Start)
+                .Append("<b>").AppendQuantity(stash.FoundInRaid + loadout.FoundInRaid).Append("</b> FiR")
+                .Append(detail.End);
+        }
+        else
+        {
+            text.Append("Home stash unavailable");
+        }
 
         if (_byTemplate.TryGetValue(item.TemplateId, out var requirements))
         {
@@ -452,7 +459,11 @@ internal sealed class ProfileIndex
         }
 
         var hideout = home == null ? _hideoutNeeds : home.Hideout;
-        hideout?.AppendTooltip(text, item.TemplateId, counts, detail);
+        if (showHideout)
+        {
+            hideout?.AppendTooltip(text, item.TemplateId, counts, detail);
+        }
+
         Plugin.AppendUses(text, uses.Barters, false, limits.Barters, detail, layout, barterSource);
         Plugin.AppendUses(text, uses.Crafts, true, limits.Crafts, detail);
         layout?.InsertSources(text, detail);

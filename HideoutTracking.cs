@@ -13,6 +13,7 @@ public sealed partial class Plugin
     private ConfigEntry<bool> _showHideout;
     private HideoutRepresentation _trackedHideout;
     private ProfileIndex _hideoutIndex;
+    private string _hideoutProfileId;
 
     private void TrackHideout(HideoutRepresentation hideout, Profile profile)
     {
@@ -27,6 +28,7 @@ public sealed partial class Plugin
             StopTrackingHideout();
             _trackedHideout = hideout;
             _hideoutIndex = index;
+            _hideoutProfileId = profile.Id;
 
             foreach (var area in hideout.AreaDatas)
             {
@@ -79,6 +81,7 @@ public sealed partial class Plugin
 
         _trackedHideout = null;
         _hideoutIndex = null;
+        _hideoutProfileId = null;
     }
 
     private void QueueHideoutUpdate()

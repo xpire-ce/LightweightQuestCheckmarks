@@ -1,15 +1,15 @@
-# Lightweight Quest Checkmarks 2.0.0
+# Lightweight Quest Checkmarks 2.0.1
 
 Lightweight Quest Checkmarks (LQC) adds colored checkmarks to items in SPT 5.0. Hover a checkmark to see which tasks need the item, how many you still need, and how many you own.
 
 ## Install
 
-Download **LightweightQuestCheckmarks-2.0.0.zip** from Releases and extract it into the SPT folder containing `BepInEx` and `SPT_Runtime`. Keep the folder structure intact.
+Download **LightweightQuestCheckmarks-2.0.1.zip** from Releases and extract it into the SPT folder containing `BepInEx` and `SPT_Runtime`. Keep the folder structure intact.
 
 - `BepInEx/plugins/LightweightQC/LightweightQuestCheckmarks.dll`
 - `SPT_Runtime/user/mods/LightweightQuestCheckmarks/LightweightQuestCheckmarks.Server.dll`
 
-Remove any duplicate copies of the old client and disable All Quests Checkmarks before starting the server and game. Use LQC 1.x for SPT 4.1.
+Remove any duplicate copies of the old client and disable All Quests Checkmarks before starting the server and game. Use the [SPT 4.1 build](https://github.com/xpire-ce/LightweightQuestCheckmarks/tree/spt-4.1) for SPT 4.1.6 and 4.1.7.
 
 ## Settings
 
