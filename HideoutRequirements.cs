@@ -26,7 +26,6 @@ internal sealed class HideoutRequirements
         var snapshot = new HideoutRequirements();
         foreach (var entry in _byTemplate)
         {
-            // Rebuild replaces each list instead of changing a published list.
             snapshot._byTemplate.Add(entry.Key, entry.Value);
         }
 
@@ -89,7 +88,7 @@ internal sealed class HideoutRequirements
     }
 
     public void AppendTooltip(StringBuilder text, MongoID templateId,
-        (int Total, int FoundInRaid) counts, (string Start, string End) detail)
+        (int Total, int FoundInRaid)? counts, (string Start, string End) detail)
     {
         if (!_byTemplate.TryGetValue(templateId, out var upgrades))
         {
@@ -107,11 +106,15 @@ internal sealed class HideoutRequirements
 
         foreach (var upgrade in upgrades)
         {
-            var owned = upgrade.FoundInRaid ? counts.FoundInRaid : counts.Total;
-            var usable = Math.Min(owned, upgrade.Quantity);
             text.AppendLine().Append(upgrade.Area.LocalizeAreaName()).Append(" Lv. ").Append(upgrade.Level)
-                .Append(detail.Start).Append("<b>").AppendQuantity(usable).Append('/').AppendQuantity(upgrade.Quantity)
-                .Append("</b>").Append(detail.End);
+                .Append(detail.Start).Append("<b>");
+            if (counts is { } stash)
+            {
+                var owned = upgrade.FoundInRaid ? stash.FoundInRaid : stash.Total;
+                text.AppendQuantity(Math.Min(owned, upgrade.Quantity)).Append('/');
+            }
+
+            text.AppendQuantity(upgrade.Quantity).Append("</b>").Append(detail.End);
 
             if (upgrade.FoundInRaid)
             {

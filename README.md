@@ -1,19 +1,27 @@
-Tabs {.tabset}
-==============
+# Lightweight Quest Checkmarks 2.0.0
 
-Overview
-------------
-Ultra lightweight solution for handling, and displaying checkmarks without introducing overhead.
+Adds item checkmarks and tooltips in SPT 4.1.6 and 4.1.7.
 
-### Lightweight Quest Checkmarks offer:
-- **Intuitive configuration** - from checkmark colors, to badge priority and quest entry spacings.
-- **Display of checkmarks** on items for upcoming quests, current quest items, hideout items, and/or operational quest items requirements (configurable! (duh)).
-- **Caching** - to prevent mod from constantly polling on quest items, on inventory scroll or trader lookup.
-- **Out of the box mod support** - supports **Hideout In Progress** (stops tracking if hideout requirement is fulfilled), **HJ's Mod Source**, and provides support for **Breakout Outlines**.
-- **Exposed API call(s)** - to know which item is for what, and when, if you want.
+## Install
 
-Installation
-------------
-Drag and drop 7z contents in your root directory of SPT game.
+Extract **LightweightQuestCheckmarks-2.0.0-spt4.1.zip** into the SPT folder containing `BepInEx` and `SPT_Runtime`.
 
-{.endtabset}
+- `BepInEx/plugins/LightweightQC/LightweightQuestCheckmarks.dll`
+- `SPT_Runtime/user/mods/LightweightQuestCheckmarks/LightweightQuestCheckmarks.Server.dll`
+
+Remove duplicate copies of LQC and disable All Quests Checkmarks.
+
+## Settings
+
+Open **F12 → Lightweight Quest Checkmarks**. Enable **Show hideout requirements**, **Show crafts** or **Show barters** to include those sections in the stash and in raid. Each is off by default.
+
+## Build
+
+Use the .NET 10 SDK and an SPT 4.1.6 installation. Set `GameRoot` to your installation path if it differs from `C:\SPT41`.
+
+```powershell
+dotnet build .\LightweightQuestCheckmarks.csproj -c Release
+dotnet build .\Server\LightweightQuestCheckmarks.Server.csproj -c Release
+```
+
+[Mozilla Public License 2.0](LICENSE)

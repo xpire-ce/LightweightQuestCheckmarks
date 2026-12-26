@@ -16,13 +16,13 @@ public record ModMetadata : IModMetadata
     public string Name { get; init; } = "Lightweight Quest Checkmarks";
     public string Author { get; init; } = "Sebastian";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.0.0");
-    public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
+    public SemanticVersioning.Version Version { get; init; } = new("2.0.0");
+    public SemanticVersioning.Range SptVersion { get; init; } = new(">=4.1.6 <4.1.8");
     public bool HasPrepatcher { get; init; }
     public List<string>? Incompatibilities { get; init; }
     public Dictionary<string, SemanticVersioning.Range>? ModDependencies { get; init; }
     public string? Url { get; init; }
-    public string License { get; init; } = "UNLICENSED";
+    public string License { get; init; } = "MPL-2.0";
 }
 
 [Injectable]

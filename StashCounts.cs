@@ -34,8 +34,21 @@ internal sealed class StashCounts
 
     public Dictionary<MongoID, (int Total, int FoundInRaid)> Capture(Item root, Item equipment)
     {
-        Apply(root, equipment);
-        return new Dictionary<MongoID, (int Total, int FoundInRaid)>(_totals);
+        try
+        {
+            Apply(root, equipment);
+            return new Dictionary<MongoID, (int Total, int FoundInRaid)>(_totals);
+        }
+        catch
+        {
+            _root = null;
+            _equipment = null;
+            _items.Clear();
+            _totals.Clear();
+            _loadoutTotals.Clear();
+            DiscardPending();
+            throw;
+        }
     }
 
     public void DiscardPending()
@@ -45,7 +58,6 @@ internal sealed class StashCounts
 
     public void Apply(Item root, Item equipment)
     {
-        // Raid equipment must stay separate from the menu's owned count.
         equipment = root == null ? null : equipment;
 
         if (!ReferenceEquals(root, _root) || !ReferenceEquals(equipment, _equipment))
@@ -73,7 +85,7 @@ internal sealed class StashCounts
 
                 var location = FindLocation(item);
                 _items.TryGetValue(item.Id, out var previous);
-                if (location != previous.Location && item is CompoundItem)
+                if (location != previous.Location && (item as CompoundItem) != null)
                 {
                     foreach (var child in item.GetAllItems())
                     {
@@ -106,9 +118,8 @@ internal sealed class StashCounts
 
     private Location FindLocation(Item item)
     {
-        // Detached items can still be queued when a removal is applied.
         var address = item.CurrentAddress;
-        while (address != null && address is not OwnerItself)
+        while (address != null && (address as OwnerItself) == null)
         {
             var parent = address.Container?.ParentItem;
             if (parent == null)

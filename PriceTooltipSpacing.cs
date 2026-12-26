@@ -1,5 +1,4 @@
 using System;
-using BepInEx.Bootstrap;
 using EFT.UI;
 using HarmonyLib;
 using UnityEngine;
@@ -15,13 +14,14 @@ public sealed partial class Plugin
 
     private void BindPriceTooltipSpacing()
     {
-        if (!Chainloader.PluginInfos.TryGetValue(PriceModId, out var plugin) || plugin.Instance == null)
+        if (!BepInEx.Bootstrap.Chainloader.PluginInfos.TryGetValue(PriceModId, out var plugin) || plugin.Instance == null)
         {
             return;
         }
 
         var show = AccessTools.Method(typeof(SimpleTooltip), nameof(SimpleTooltip.Show),
-            new[] { typeof(string), typeof(Vector2?), typeof(float), typeof(float?) });
+            new[] { typeof(string), typeof(Nullable<Vector2>), typeof(float),
+                typeof(Nullable<float>), typeof(bool) });
         if (show == null)
         {
             return;
@@ -86,7 +86,6 @@ internal static class PriceTooltipSpacing
             return text;
         }
 
-        // The price block can open with styling tags before its line break.
         var lineBreak = boundary;
         var breakLength = GetBreakLength(text.AsSpan(lineBreak));
         while (breakLength == 0 && lineBreak < text.Length && text[lineBreak] == '<')
@@ -112,7 +111,6 @@ internal static class PriceTooltipSpacing
             return text;
         }
 
-        // Preserve the appended suffix so the price mod can still replace it.
         var gap = text[lineBreak] == '<' ? "<br>" : "\n";
         return text.Insert(boundary, gap);
     }
