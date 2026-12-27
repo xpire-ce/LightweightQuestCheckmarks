@@ -43,11 +43,12 @@ public sealed partial class Plugin
 {
     private string _departingPmcId;
     private HideoutRequirements _departingHideout;
+    private Dictionary<MongoID, (int Total, int FoundInRaid)> _departingStash;
     private RaidHome _raidHome;
     private bool _raidHideoutFailureLogged;
     private bool _raidStashFailureLogged;
 
-    private void CaptureDepartingHideout(Profile pmc)
+    private void CaptureDepartingHome(Profile pmc)
     {
         if (pmc == null || _raidHome?.Matches(pmc) == true)
         {
@@ -57,6 +58,7 @@ public sealed partial class Plugin
         ClearRaidHome();
         _departingPmcId = pmc.Id;
         _departingHideout = CaptureHomeHideout(pmc);
+        _departingStash = CaptureHomeStash(pmc);
     }
 
     private HideoutRequirements CaptureHomeHideout(Profile pmc)
@@ -96,37 +98,49 @@ public sealed partial class Plugin
             return;
         }
 
-        var hideout = pmc.Id == _departingPmcId ? _departingHideout : null;
+        var sameDeparture = pmc.Id == _departingPmcId;
+        var hideout = sameDeparture ? _departingHideout : null;
+        var counts = sameDeparture ? _departingStash : null;
         hideout ??= CaptureHomeHideout(pmc);
-        _departingPmcId = null;
-        _departingHideout = null;
+        counts ??= CaptureHomeStash(pmc);
 
-        Dictionary<MongoID, (int Total, int FoundInRaid)> counts = null;
-        if (pmc.Inventory?.Stash != null &&
-            _profiles.GetValue(pmc, profile => new ProfileIndex(profile)) is { Failed: false } index)
+        ClearRaidHome();
+        _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout);
+    }
+
+    private Dictionary<MongoID, (int Total, int FoundInRaid)> CaptureHomeStash(Profile pmc)
+    {
+        var index = _menuIndex?.ProfileId == pmc.Id
+            ? _menuIndex
+            : _profiles.GetValue(pmc, profile => new ProfileIndex(profile));
+        if (index.Failed)
         {
-            try
-            {
-                counts = index.CaptureStash();
-            }
-            catch (Exception error)
-            {
-                _pending.Add(index);
-                if (!_raidStashFailureLogged)
-                {
-                    _raidStashFailureLogged = true;
-                    Log.LogError($"Could not capture home stash counts for this raid.\n{error}");
-                }
-            }
+            return null;
         }
 
-        _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout);
+        try
+        {
+            var inventory = pmc.Inventory;
+            return index.Counts.Capture(inventory?.Stash, inventory?.Equipment);
+        }
+        catch (Exception error)
+        {
+            _pending.Add(index);
+            if (!_raidStashFailureLogged)
+            {
+                _raidStashFailureLogged = true;
+                Log.LogError($"Could not capture home stash counts for this raid.\n{error}");
+            }
+
+            return null;
+        }
     }
 
     private void ClearRaidHome()
     {
         _departingPmcId = null;
         _departingHideout = null;
+        _departingStash = null;
         _raidHome = null;
     }
 
@@ -136,7 +150,7 @@ public sealed partial class Plugin
     {
         private static void Prefix(TarkovApplication __instance)
         {
-            _plugin.CaptureDepartingHideout(__instance.Session?.Profile);
+            _plugin.CaptureDepartingHome(__instance.Session?.Profile);
         }
     }
 

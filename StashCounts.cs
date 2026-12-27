@@ -34,6 +34,11 @@ internal sealed class StashCounts
 
     public Dictionary<MongoID, (int Total, int FoundInRaid)> Capture(Item root, Item equipment)
     {
+        if (root == null)
+        {
+            return _root != null ? new(_totals) : null;
+        }
+
         try
         {
             Apply(root, equipment);

@@ -32,6 +32,8 @@ internal sealed class ProfileIndex
         _profile = profile;
     }
 
+    public string ProfileId => _profile.Id;
+
     public QuestController Controller { get; private set; }
     public InventoryController InventoryController { get; private set; }
 
@@ -90,11 +92,6 @@ internal sealed class ProfileIndex
         var snapshot = new HideoutRequirements();
         snapshot.Rebuild(_hideout, null);
         return snapshot;
-    }
-
-    public Dictionary<MongoID, (int Total, int FoundInRaid)> CaptureStash()
-    {
-        return Counts.Capture(_profile.Inventory.Stash, _profile.Inventory.Equipment);
     }
 
     public void Connect(QuestController controller, InventoryController inventory, Action<ProfileIndex> queueUpdate)
