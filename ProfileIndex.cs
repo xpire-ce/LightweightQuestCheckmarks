@@ -778,15 +778,15 @@ internal sealed class ProfileIndex
             }
 
             var remaining = Remaining(quest, item);
-            var findRemaining = item is ConditionHandoverItem handover &&
-                findsByHandover?.TryGetValue(handover, out var pairedFind) == true
-                ? Remaining(quest, pairedFind)
-                : 0;
-
-            if (remaining <= 0 && findRemaining <= 0)
+            if (remaining <= 0)
             {
                 continue;
             }
+
+            var findRemaining = item is ConditionHandoverItem handover &&
+                findsByHandover?.TryGetValue(handover, out var pairedFind) == true
+                ? Math.Min(remaining, Remaining(quest, pairedFind))
+                : 0;
 
             for (var targetIndex = 0; targetIndex < item.target.Length; targetIndex++)
             {
@@ -1015,8 +1015,7 @@ internal sealed class ProfileIndex
             {
                 ConditionHasItem => "Have",
                 ConditionFindItem => "Find",
-                ConditionHandoverItem when findRemaining > 0 && remaining > 0 => "Find + hand over",
-                ConditionHandoverItem when findRemaining > 0 => "Find",
+                ConditionHandoverItem when findRemaining > 0 => "Find + hand over",
                 ConditionHandoverItem => "Hand over",
                 _ => "Place"
             };
