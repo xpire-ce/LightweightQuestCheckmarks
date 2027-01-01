@@ -12,17 +12,20 @@ public sealed partial class Plugin
     private bool _catalogueFailureLogged;
     private bool _catalogueSuccessLogged;
 
+    private static async Task<T> DownloadCatalogue<T>(string path) where T : class
+    {
+        // SPT already retries failed requests, so one call is plenty.
+        var json = await RequestHandler.GetJsonAsync(path).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<T>(json, JsonSerializerOptions.Web)
+            ?? throw new JsonException("The catalogue response was empty.");
+    }
+
     private async Task FetchCatalogue(ProfileIndex index)
     {
         try
         {
-            var json = await RequestHandler.GetJsonAsync("/lightweight-quest-checkmarks/catalogue")
+            var quests = await DownloadCatalogue<CatalogueQuest[]>("/lightweight-quest-checkmarks/catalogue")
                 .ConfigureAwait(false);
-            var quests = JsonSerializer.Deserialize<CatalogueQuest[]>(json, JsonSerializerOptions.Web);
-            if (quests == null)
-            {
-                throw new JsonException("The catalogue response was empty.");
-            }
 
             _catalogueResults.Enqueue((index, quests, null));
         }

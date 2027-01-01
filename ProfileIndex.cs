@@ -18,6 +18,7 @@ internal sealed class ProfileIndex
     private readonly HashSet<MongoID> _changedTemplates = new();
     private readonly Dictionary<MongoID, Badge> _badges = new();
     private readonly HashSet<string> _nativeQuests = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, EQuestStatus> _questStatus = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (QuestTemplate Template, string Name, int Prestige)> _serverQuests =
         new(StringComparer.Ordinal);
     private static readonly string[] PrestigeNumerals = { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X" };
@@ -194,6 +195,11 @@ internal sealed class ProfileIndex
         }
     }
 
+    public Dictionary<string, EQuestStatus> CaptureQuests()
+    {
+        return new Dictionary<string, EQuestStatus>(_questStatus, StringComparer.Ordinal);
+    }
+
     public HashSet<MongoID> ApplyChanges()
     {
         _changedTemplates.Clear();
@@ -207,6 +213,7 @@ internal sealed class ProfileIndex
                 foreach (var quest in _profile.QuestsData)
                 {
                     known[quest.Id] = quest;
+                    _questStatus[quest.Id] = quest.Status;
                 }
             }
 
@@ -272,6 +279,8 @@ internal sealed class ProfileIndex
 
         foreach (var quest in _dirtyQuests.Values)
         {
+            _questStatus[quest.Id] = quest.Status;
+
             if (quest.Template != null)
             {
                 _nativeQuests.Add(quest.Id);
@@ -376,7 +385,8 @@ internal sealed class ProfileIndex
         (string AfterHeading, string BetweenQuests) questSpacing = default,
         (string Active, string Upcoming, string Main) headingColors = default, bool mergeMainTasks = false,
         (List<ItemUse> Barters, List<ItemUse> Crafts) uses = default,
-        (int Barters, int Crafts) limits = default, Func<string, string> barterSource = null)
+        (int Barters, int Crafts) limits = default, Func<string, string> barterSource = null,
+        bool showUnlocks = false)
     {
         var categories = GetBadgeCategories(item, home, showHideout);
         if (futureQuestLimit == 0)
@@ -461,8 +471,17 @@ internal sealed class ProfileIndex
             hideout?.AppendTooltip(text, item.TemplateId, counts, detail);
         }
 
-        Plugin.AppendUses(text, uses.Barters, false, limits.Barters, detail, layout, barterSource);
-        Plugin.AppendUses(text, uses.Crafts, true, limits.Crafts, detail);
+        Func<string, bool, bool> questDone = null;
+        if (showUnlocks)
+        {
+            var statuses = home == null ? _questStatus : home.Quests;
+            questDone = (id, startedIsEnough) => statuses != null && statuses.TryGetValue(id, out var status) &&
+                (status == EQuestStatus.Success ||
+                (startedIsEnough && status is EQuestStatus.Started or EQuestStatus.AvailableForFinish));
+        }
+
+        Plugin.AppendUses(text, uses.Barters, false, limits.Barters, detail, layout, barterSource, questDone);
+        Plugin.AppendUses(text, uses.Crafts, true, limits.Crafts, detail, questDone: questDone);
         layout?.InsertSources(text, detail);
         return text.ToString();
     }
@@ -561,6 +580,12 @@ internal sealed class ProfileIndex
             if (requirement.FoundInRaid)
             {
                 text.Append(detail.Start).Append("<color=#FFD56A>FiR</color>").Append(detail.End);
+            }
+
+            if (requirement.MinimumDogtagLevel > 0)
+            {
+                text.Append(detail.Start).Append("Dogtag Lv. ").Append(requirement.MinimumDogtagLevel)
+                    .Append('+').Append(detail.End);
             }
 
             if (newQuest && questSource != null)
@@ -785,10 +810,12 @@ internal sealed class ProfileIndex
                 ? Math.Min(remaining, Remaining(quest, pairedFind))
                 : 0;
 
-            for (var targetIndex = 0; targetIndex < item.target.Length; targetIndex++)
+            // Reading item.target as a managed array copies it, so only do that once.
+            string[] targets = item.target;
+            for (var targetIndex = 0; targetIndex < targets.Length; targetIndex++)
             {
-                var target = item.target[targetIndex];
-                if (!IsTemplateId(target) || Array.IndexOf(item.target, target, 0, targetIndex) >= 0)
+                var target = targets[targetIndex];
+                if (!IsTemplateId(target) || Array.IndexOf(targets, target, 0, targetIndex) >= 0)
                 {
                     continue;
                 }
@@ -935,10 +962,12 @@ internal sealed class ProfileIndex
             return false;
         }
 
-        for (var i = 0; i < find.target.Length; i++)
+        string[] handoverTargets = handover.target;
+        string[] findTargets = find.target;
+        for (var i = 0; i < findTargets.Length; i++)
         {
-            if (Array.IndexOf(handover.target, find.target[i]) < 0 ||
-                Array.IndexOf(find.target, handover.target[i]) < 0)
+            if (Array.IndexOf(handoverTargets, findTargets[i]) < 0 ||
+                Array.IndexOf(findTargets, handoverTargets[i]) < 0)
             {
                 return false;
             }
@@ -1005,9 +1034,15 @@ internal sealed class ProfileIndex
             Remaining = Math.Max(remaining, findRemaining);
             FindRemaining = findRemaining;
             HandoverRemaining = condition is ConditionHandoverItem ? remaining : 0;
-            FoundInRaid = condition is ConditionItem item && item.onlyFoundInRaid;
             Alternative = condition.target.Length > 1;
             IsPlacement = condition is ConditionLeaveItemAtLocation;
+
+            if (condition is ConditionItem item)
+            {
+                FoundInRaid = item.onlyFoundInRaid;
+                MinimumDogtagLevel = item.dogtagLevel;
+            }
+
             Action = condition switch
             {
                 ConditionHasItem => "Have",
@@ -1028,6 +1063,7 @@ internal sealed class ProfileIndex
         public float HandoverRemaining { get; }
         public string Action { get; }
         public bool FoundInRaid { get; }
+        public int MinimumDogtagLevel { get; }
         public bool Alternative { get; }
     }
 }

@@ -1,9 +1,11 @@
 using System.Collections.Generic;
+using System.Reflection;
 using BepInEx.Configuration;
 using EFT;
 using EFT.Hideout;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using EFT.InventoryLogic;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 
 namespace LightweightQuestCheckmarks;
 
@@ -22,43 +24,39 @@ public sealed partial class Plugin
             return;
         }
 
-        var index = _profiles.GetValue(profile, value => new ProfileIndex(value));
-        if (!ReferenceEquals(hideout, _trackedHideout) || !ReferenceEquals(index, _hideoutIndex))
+        StopTrackingHideout();
+        _trackedHideout = hideout;
+        _hideoutIndex = _profiles.GetValue(profile, value => new ProfileIndex(value));
+        _hideoutProfileId = profile.Id;
+
+        foreach (var area in hideout.AreaDatas)
         {
-            StopTrackingHideout();
-            _trackedHideout = hideout;
-            _hideoutIndex = index;
-            _hideoutProfileId = profile.Id;
-
-            foreach (var area in hideout.AreaDatas)
+            if (area?.Template == null || !area.Template.Enabled)
             {
-                if (area?.Template == null || !area.Template.Enabled)
-                {
-                    continue;
-                }
-
-                var upgrading = HideoutRequirements.UpgradeInProgress(area.Status);
-                Il2CppSystem.Action<bool> levelChanged = (System.Action<bool>)(_ => Refresh());
-                Il2CppSystem.Action statusChanged = (System.Action)(() =>
-                {
-                    var current = HideoutRequirements.UpgradeInProgress(area.Status);
-                    if (current != upgrading)
-                    {
-                        upgrading = current;
-                        Refresh();
-                    }
-                });
-
-                _hideoutUnsubscribers.Add(area.LevelUpdated.Subscribe(levelChanged));
-                _hideoutUnsubscribers.Add(area.StatusUpdated.Subscribe(statusChanged));
+                continue;
             }
+
+            var upgrading = HideoutRequirements.UpgradeInProgress(area.Status);
+            Il2CppSystem.Action<bool> levelChanged = (System.Action<bool>)(_ => Refresh());
+            Il2CppSystem.Action statusChanged = (System.Action)(() =>
+            {
+                var current = HideoutRequirements.UpgradeInProgress(area.Status);
+                if (current != upgrading)
+                {
+                    upgrading = current;
+                    Refresh();
+                }
+            });
+
+            _hideoutUnsubscribers.Add(area.LevelUpdated.Subscribe(levelChanged));
+            _hideoutUnsubscribers.Add(area.StatusUpdated.Subscribe(statusChanged));
         }
 
         Refresh();
 
         void Refresh()
         {
-            if (_showHideout.Value && _trackedHideout == hideout)
+            if (_showHideout.Value && _trackedHideout?.Pointer == hideout.Pointer)
             {
                 QueueHideoutUpdate();
             }
@@ -93,18 +91,22 @@ public sealed partial class Plugin
         }
     }
 
-    // The one-argument overload returns a Task before the area data is ready.
-    [HarmonyPatch(typeof(HideoutRepresentation), "Init", new[]
+    private sealed class HideoutControllersReady : ModulePatch
     {
-        typeof(IEftSession), typeof(Il2CppReferenceArray<AreaTemplate>), typeof(Il2CppReferenceArray<QteData>),
-        typeof(HideoutSettings), typeof(ProductionSchemesCollection),
-        typeof(HideoutCustomizationOffersCollection), typeof(HideoutAreasInfo)
-    })]
-    private static class HideoutInitialized
-    {
-        private static void Postfix(HideoutRepresentation __instance, IEftSession __0)
+        public HideoutControllersReady() : base(Id)
         {
-            _plugin.TrackHideout(__instance, __0?.Profile);
+        }
+
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(HideoutRepresentation),
+                nameof(HideoutRepresentation.SetupControllers));
+        }
+
+        [PatchPostfix]
+        private static void Postfix(HideoutRepresentation __instance, InventoryController __0)
+        {
+            _plugin.TrackHideout(__instance, __0?.Profile?.TryCast<Profile>());
         }
     }
 
@@ -113,7 +115,7 @@ public sealed partial class Plugin
     {
         private static void Prefix(HideoutRepresentation __instance)
         {
-            if (ReferenceEquals(__instance, _plugin._trackedHideout))
+            if (_plugin._trackedHideout?.Pointer == __instance.Pointer)
             {
                 _plugin.StopTrackingHideout();
             }

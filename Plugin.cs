@@ -19,7 +19,6 @@ namespace LightweightQuestCheckmarks;
 [BepInDependency(AqcId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(ModSourceId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency(PriceModId, BepInDependency.DependencyFlags.SoftDependency)]
-[BepInDependency(ConfigurationManagerId, BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("com.sptushonka.core")]
 public sealed partial class Plugin : BasePlugin
 {
@@ -138,6 +137,7 @@ public sealed partial class Plugin : BasePlugin
         {
             _harmony.PatchAll(typeof(Plugin).Assembly);
             BindPriceTooltipSpacing();
+            new HideoutControllersReady().Enable();
         }
         catch (Exception error)
         {
@@ -612,7 +612,8 @@ public sealed partial class Plugin : BasePlugin
             _futureQuestLimit.Value, _showFutureOverflow.Value, _showAvailableQuests.Value,
             _tooltipSeparator.Value, binding.Home, _showHideout.Value,
             showSources ? _questSource : null, layout, _questSpacing, _questHeadingColors, _mergeMainTasks.Value,
-            FindUses(binding.Item), (_barterLimit.Value, _craftLimit.Value), showSources ? _barterSource : null);
+            FindUses(binding.Item), (_barterLimit.Value, _craftLimit.Value), showSources ? _barterSource : null,
+            _showUnlocks.Value);
         if (!string.IsNullOrEmpty(text))
         {
             ShowCheckmarkTooltip(tooltip, text, layout?.Width);

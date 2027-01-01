@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EFT;
+using EFT.Quests;
 using HarmonyLib;
 
 namespace LightweightQuestCheckmarks;
@@ -12,15 +13,17 @@ internal sealed class RaidHome
     private readonly Dictionary<MongoID, (int Total, int FoundInRaid)> _counts;
 
     public RaidHome(string pmcId, string scavId, Dictionary<MongoID, (int Total, int FoundInRaid)> counts,
-        HideoutRequirements hideout)
+        HideoutRequirements hideout, Dictionary<string, EQuestStatus> quests)
     {
         _pmcId = pmcId;
         _scavId = scavId;
         _counts = counts;
         Hideout = hideout;
+        Quests = quests;
     }
 
     public HideoutRequirements Hideout { get; }
+    public Dictionary<string, EQuestStatus> Quests { get; }
 
     public bool Matches(Profile profile)
     {
@@ -63,16 +66,17 @@ public sealed partial class Plugin
 
     private HideoutRequirements CaptureHomeHideout(Profile pmc)
     {
-        if (!_showHideout.Value || pmc == null || pmc.Id != _hideoutProfileId || _trackedHideout == null)
+        if (pmc == null || pmc.Id != _hideoutProfileId || _trackedHideout == null)
         {
             return null;
         }
 
         try
         {
-            if (_hideoutIndex is { Failed: false })
+            if (_showHideout.Value && _hideoutIndex is { Failed: false } &&
+                _hideoutIndex.CaptureHideout() is { } cached)
             {
-                return _hideoutIndex.CaptureHideout();
+                return cached;
             }
 
             var snapshot = new HideoutRequirements();
@@ -105,7 +109,8 @@ public sealed partial class Plugin
         counts ??= CaptureHomeStash(pmc);
 
         ClearRaidHome();
-        _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout);
+        var quests = _menuIndex?.ProfileId == pmc.Id ? _menuIndex.CaptureQuests() : null;
+        _raidHome = new RaidHome(pmc.Id, scav?.Id, counts, hideout, quests);
     }
 
     private Dictionary<MongoID, (int Total, int FoundInRaid)> CaptureHomeStash(Profile pmc)

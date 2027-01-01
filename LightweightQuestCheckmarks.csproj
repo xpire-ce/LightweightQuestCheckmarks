@@ -10,7 +10,7 @@
   <ItemGroup>
     <Compile Remove="Server\**\*.cs" />
     <Reference Include="$(GameRoot)\BepInEx\core\BepInEx.Core.dll;$(GameRoot)\BepInEx\core\BepInEx.Unity.IL2CPP.dll;$(GameRoot)\BepInEx\core\Il2CppInterop.Runtime.dll;$(GameManaged)\Il2Cppmscorlib.dll;$(GameManaged)\Il2CppSystem.Core.dll;$(GameRoot)\BepInEx\core\0Harmony.dll" Private="false" />
-    <Reference Include="$(GameRoot)\BepInEx\plugins\sptushonka\SPTushonka.Common.dll" Private="false" />
+    <Reference Include="$(GameRoot)\BepInEx\plugins\sptushonka\SPTushonka.Common.dll;$(GameRoot)\BepInEx\plugins\sptushonka\SPTushonka.Reflection.dll" Private="false" />
     <Reference Include="$(GameManaged)\Assembly-CSharp.dll;$(GameManaged)\Assembly-CSharp-firstpass.dll;$(GameManaged)\Diz.Binding.dll;$(GameManaged)\Comfort.dll;$(GameManaged)\Comfort.Unity.dll;$(GameManaged)\CommonExtensions.dll;$(GameManaged)\ItemComponent.Types.dll;$(GameManaged)\ItemTemplate.Types.dll;$(GameManaged)\Sirenix.Serialization.dll" Private="false" />
     <Reference Include="$(GameManaged)\UnityEngine.dll;$(GameManaged)\UnityEngine.CoreModule.dll;$(GameManaged)\UnityEngine.IMGUIModule.dll;$(GameManaged)\UnityEngine.UI.dll;$(GameManaged)\UnityEngine.UIModule.dll;$(GameManaged)\Unity.TextMeshPro.dll" Private="false" />
   </ItemGroup>

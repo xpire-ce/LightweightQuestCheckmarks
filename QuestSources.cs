@@ -10,7 +10,6 @@ namespace LightweightQuestCheckmarks;
 public sealed partial class Plugin
 {
     private const string ModSourceId = "com.hj.modsource";
-    private const string ConfigurationManagerId = "com.bepis.bepinex.configurationmanager";
     private const string ModSourceName = "Hj's Mod Source";
     private const string ColoredModSourceName = "<color=#71DFC0>" + ModSourceName + "</color>";
     private ConfigEntry<bool> _showQuestSources;
@@ -28,12 +27,12 @@ public sealed partial class Plugin
             _barterSource = TryBindSourceLookup(assembly, "LookupAssort");
         }
 
-        var requirement = "Requires " + (TryColorQuestSourceHelp() ? ColoredModSourceName : ModSourceName) + ".";
+        var requirement = "Requires " + ModSourceName + ".";
         var available = _questSource != null || _barterSource != null;
         var description = available
             ? "Show the source mod on quest and barter rows when attribution is available. " + requirement
             : status + ". " + requirement;
-        var label = new DisplayNameAttribute("Show mod sources (" + ModSourceName + " support)");
+        var label = new DisplayNameAttribute("Show mod sources (" + ColoredModSourceName + " support)");
 
         var drawer = new ConfigurationManagerAttributes();
         if (!available)
@@ -55,61 +54,6 @@ public sealed partial class Plugin
 
         _showQuestSources = Config.Bind("Tooltip", "Show quest sources", false,
             new ConfigDescription(description, tags: new object[] { label, drawer }));
-    }
-
-    private bool TryColorQuestSourceHelp()
-    {
-        if (!IL2CPPChainloader.Instance.Plugins.TryGetValue(ConfigurationManagerId, out var manager) || manager.Instance == null)
-        {
-            return false;
-        }
-
-        var draw = AccessTools.Method(manager.Instance.GetType(), "DrawTooltip", new[] { typeof(Rect) });
-        if (draw == null)
-        {
-            return false;
-        }
-
-        try
-        {
-            _harmony.Patch(draw,
-                prefix: new HarmonyMethod(typeof(QuestSourceHelp), nameof(QuestSourceHelp.Prefix)),
-                finalizer: new HarmonyMethod(typeof(QuestSourceHelp), nameof(QuestSourceHelp.Finalizer)));
-            return true;
-        }
-        catch (Exception error)
-        {
-            Log.LogDebug($"Using plain text for Mod Source help. {error.GetBaseException().Message}");
-            return false;
-        }
-    }
-
-    private static class QuestSourceHelp
-    {
-        internal static void Prefix(out GUIStyle __state)
-        {
-            __state = null;
-            var help = GUI.tooltip;
-            if (string.IsNullOrEmpty(help) || !help.EndsWith(ColoredModSourceName + ".", StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            var style = GUI.skin.box;
-            if (!style.richText)
-            {
-                style.richText = true;
-                __state = style;
-            }
-        }
-
-        internal static void Finalizer(GUIStyle __state)
-        {
-            if (__state != null)
-            {
-                __state.richText = false;
-            }
-        }
     }
 
     private Func<string, string> TryBindSourceLookup(Assembly assembly, string method)

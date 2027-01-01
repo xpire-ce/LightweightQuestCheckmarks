@@ -7,8 +7,6 @@ using BepInEx.Configuration;
 using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
-using System.Text.Json;
-using SPTushonka.Common.Http;
 
 namespace LightweightQuestCheckmarks;
 
@@ -18,6 +16,7 @@ public sealed partial class Plugin
     private ConfigEntry<bool> _showCrafts;
     private ConfigEntry<int> _barterLimit;
     private ConfigEntry<int> _craftLimit;
+    private ConfigEntry<bool> _showUnlocks;
     private bool _bartersVisible;
     private bool _craftsVisible;
     private bool UsesEnabled => _bartersVisible || _craftsVisible;
@@ -44,6 +43,10 @@ public sealed partial class Plugin
             "Maximum craft rows per tooltip. Set to 0 to hide crafts.", new AcceptableValueRange<int>(0, 20),
             new ConfigurationManagerAttributes { Order = 1 }));
 
+        _showUnlocks = Config.Bind("Uses", "Show unlock requirements", false, new ConfigDescription(
+            "Show the trader or station level on barter and craft rows, plus the quest if you still need it.",
+            tags: new object[] { new ConfigurationManagerAttributes { Order = 0 } }));
+
         void UpdateUses()
         {
             var barters = _showBarters.Value && _barterLimit.Value > 0;
@@ -66,19 +69,40 @@ public sealed partial class Plugin
         _craftLimit.SettingChanged += (_, _) => UpdateUses();
     }
 
+    private static string AddUnlock(string location, ItemUse use, bool craft, Func<string, bool, bool> questDone)
+    {
+        if (use.Level > 0)
+        {
+            location += " <color=#72C8FF>" + (craft ? "Lv. " : "LL") + use.Level + "</color>";
+        }
+
+        if (string.IsNullOrEmpty(use.QuestId) || questDone(use.QuestId, use.QuestStarted))
+        {
+            return location;
+        }
+
+        var key = use.QuestId + " name";
+        var name = key.Localized(null);
+        if (string.IsNullOrWhiteSpace(name) || name == key)
+        {
+            name = string.IsNullOrWhiteSpace(use.QuestName) || use.QuestName == key ? "Quest" : use.QuestName;
+        }
+
+        return location + ", <color=#F0997B>" + Escape(name) + "</color>";
+    }
+
+    private static string Escape(string value)
+    {
+        return value.Replace('<', '‹').Replace('>', '›');
+    }
+
     private void RequestUsesIfEnabled()
     {
         if (_questBookReady && UsesEnabled && !_usesRequested)
         {
             _usesRequested = true;
-            _usesRequest = FetchUses();
+            _usesRequest = DownloadCatalogue<Dictionary<string, IngredientUses>>("/lightweight-quest-checkmarks/uses");
         }
-    }
-
-    private static async Task<Dictionary<string, IngredientUses>> FetchUses()
-    {
-        var json = await RequestHandler.GetJsonAsync("/lightweight-quest-checkmarks/uses").ConfigureAwait(false);
-        return JsonSerializer.Deserialize<Dictionary<string, IngredientUses>>(json, JsonSerializerOptions.Web);
     }
 
     private void ReceiveUses()
@@ -93,11 +117,6 @@ public sealed partial class Plugin
         try
         {
             var response = request.GetAwaiter().GetResult();
-            if (response == null)
-            {
-                return;
-            }
-
             var index = new Dictionary<MongoID, IngredientUses>(response.Count);
             foreach (var pair in response)
             {
@@ -156,7 +175,8 @@ public sealed partial class Plugin
     }
 
     internal static void AppendUses(StringBuilder text, List<ItemUse> uses, bool craft, int limit,
-        (string Start, string End) detail, QuestTooltipLayout layout = null, Func<string, string> sourceLookup = null)
+        (string Start, string End) detail, QuestTooltipLayout layout = null, Func<string, string> sourceLookup = null,
+        Func<string, bool, bool> questDone = null)
     {
         if (uses == null || uses.Count == 0 || limit <= 0)
         {
@@ -177,14 +197,19 @@ public sealed partial class Plugin
 
             text.AppendLine();
             var rowStart = text.Length;
-            text.Append("  <b>").AppendQuantity((float)use.Quantity).Append("</b>").Append(detail.Start)
-                .Append(name.Replace('<', '‹').Replace('>', '›'));
+            text.Append("  <color=#FFFFFF><b>").AppendQuantity((float)use.Quantity).Append("</b></color>");
+            if (use.IsResource)
+            {
+                text.Append(use.Quantity == 1 ? " resource unit" : " resource units");
+            }
+
+            text.Append(detail.Start).Append("<color=#FFFFFF>").Append(Escape(name));
             if (use.Output > 1)
             {
                 text.Append(" ×").AppendQuantity(use.Output);
             }
 
-            text.Append(detail.End);
+            text.Append("</color>").Append(detail.End);
 
             var location = use.Location;
             if (craft && int.TryParse(location, NumberStyles.Integer, CultureInfo.InvariantCulture, out var area))
@@ -195,9 +220,17 @@ public sealed partial class Plugin
             var source = sourceLookup != null && !string.IsNullOrEmpty(use.OfferId)
                 ? sourceLookup(use.OfferId)
                 : null;
-            if (!string.IsNullOrWhiteSpace(location) && !SameSource(location, source))
+            var showLocation = !string.IsNullOrWhiteSpace(location) && !SameSource(location, source);
+            location = Escape(location ?? "");
+            if (questDone != null && (use.Level > 0 || use.QuestId != null))
             {
-                text.Append(detail.Start).Append(location.Replace('<', '‹').Replace('>', '›')).Append(detail.End);
+                location = AddUnlock(location, use, craft, questDone);
+                showLocation = true;
+            }
+
+            if (showLocation)
+            {
+                text.Append(detail.Start).Append(location).Append(detail.End);
             }
 
             if (source != null)

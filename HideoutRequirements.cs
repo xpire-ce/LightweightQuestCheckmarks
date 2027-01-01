@@ -95,19 +95,20 @@ internal sealed class HideoutRequirements
         }
 
         text.AppendLine().AppendLine().Append("<color=#59DFFF><b>Hideout</b></color>").Append(detail.Start)
-            .Append("<b>").AppendQuantity(total).Append("</b> needed").Append(detail.End);
+            .Append("<color=#FFFFFF><b>").AppendQuantity(total).Append("</b></color> needed").Append(detail.End);
 
         foreach (var upgrade in upgrades)
         {
-            text.AppendLine().Append(upgrade.Area.LocalizeAreaName()).Append(" Lv. ").Append(upgrade.Level)
-                .Append(detail.Start).Append("<b>");
+            text.AppendLine().Append("<color=#FFFFFF>").Append(upgrade.Area.LocalizeAreaName())
+                .Append("</color> <color=#72C8FF>Lv. ").Append(upgrade.Level).Append("</color>")
+                .Append(detail.Start).Append("<color=#FFFFFF><b>");
             if (counts is { } stash)
             {
                 var owned = upgrade.FoundInRaid ? stash.FoundInRaid : stash.Total;
                 text.AppendQuantity(Math.Min(owned, upgrade.Quantity)).Append('/');
             }
 
-            text.AppendQuantity(upgrade.Quantity).Append("</b>").Append(detail.End);
+            text.AppendQuantity(upgrade.Quantity).Append("</b></color>").Append(detail.End);
 
             if (upgrade.FoundInRaid)
             {

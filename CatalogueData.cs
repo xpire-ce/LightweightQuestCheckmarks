@@ -14,6 +14,11 @@ internal sealed class ItemUse
     public string Product { get; set; }
     public string Name { get; set; }
     public string Location { get; set; }
+    public bool IsResource { get; set; }
+    public int Level { get; set; }
+    public string QuestId { get; set; }
+    public string QuestName { get; set; }
+    public bool QuestStarted { get; set; }
     public double Quantity { get; set; }
     public int Output { get; set; }
 }
